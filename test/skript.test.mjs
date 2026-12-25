@@ -69,3 +69,14 @@ test('obálky stahuje jen z povolené adresy', () => {
   assert.deepEqual([o.data[0], o.data[1].slice(0, 16)], ['', 'data:image/webp;']);
   assert.equal(videno.length, 1);
 });
+test('připravená data se použijí jen při prvním srovnání', async () => {
+  const { gzipSync } = await import('node:zlib');
+  const zabal = (o) => gzipSync(JSON.stringify(o)).toString('base64');
+  const z = zabal({ d: [], n: [['dNovy', { nazev: 'Čtvrtá', serie: 'Řada', dil: '4' }]] });
+  const s = start();
+  s.post({ klic: s.klic(), akce: 'sync', rev: 0, zacatek: z });
+  const t = s.sync().knihy.find((k) => k.id === 'dNovy');
+  assert.equal(t.f.vlast, 'Koupit');
+  s.post({ klic: s.klic(), akce: 'sync', rev: 0, zacatek: zabal({ d: [], n: [['dDalsi', { nazev: 'Pátá', serie: 'Řada', dil: '5' }]] }) });
+  assert.ok(!s.sync().knihy.some((k) => k.id === 'dDalsi'));
+});

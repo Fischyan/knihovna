@@ -68,7 +68,7 @@ function sync_(d) {
     });
     var puvodni = stav.rev;
     prevezmiKatalog_(ss, stav, !radky.length);
-    if (!radky.length && typeof ZACATEK !== 'undefined') doplnZacatek_(stav);
+    if (!radky.length && d.zacatek) doplnZacatek_(stav, d.zacatek);
     vysloUz_(stav);
     (d.zmeny || []).forEach(function (z) {
       if (typeof z.id === 'string' && /^[\w-]{1,60}$/.test(z.id)) slucZmeny_(stav, z.id, z.f);
@@ -187,8 +187,8 @@ function najdiStejnou_(stav, f) {
 }
 
 // Jednou při prvním spuštění: obálky, ISBN a chybějící díly sérií, dohledané předem.
-function doplnZacatek_(stav) {
-  var z = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(ZACATEK), 'application/x-gzip')).getDataAsString('UTF-8'));
+function doplnZacatek_(stav, zabalene) {
+  var z = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(zabalene), 'application/x-gzip')).getDataAsString('UTF-8'));
   var ted = Date.now() + 1, podle = {}, serie = {}, id;
   for (id in stav.knihy) (stav.knihy[id].f.kat || '').split('\n').forEach(function (k) { podle[k] = id; });
   z.d.forEach(function (d) {
