@@ -231,18 +231,18 @@ test('štítky: podrobné žánry a štítky bez obecných, doplní se i starš�
 });
 
 // ---- Automatika na pozadí ----
-const stranaDK = (id, nazev, dil, extra = {}) => `<div class="book_detail_serie_info"><a href='/serie/rada-7?lang=cz' title='Řada'>x</a> <b> ${dil}. díl</b><h1><script type="application/ld+json">${JSON.stringify({ '@type': 'Book', name: nazev, isbn: extra.isbn || '', url: `https://www.databazeknih.cz/prehled-knihy/${id}`, datePublished: extra.datum || '2020-01-01' })}</script><source srcset="https://www.databazeknih.cz/img/books/1_/${id.split('-').pop()}/bmid_x.webp?v=1">`;
+const stranaDK = (id, nazev, dil, extra = {}, dalsi = {}) => ((extra = { ...extra, ...dalsi }), ((s) => (extra.bezObalky ? s.replace(/<source[^>]*>/, '') : s))( `<div class="book_detail_serie_info"><a href='/serie/rada-7?lang=cz' title='Řada'>x</a> <b> ${dil}. díl</b><h1><script type="application/ld+json">${JSON.stringify({ '@type': 'Book', name: nazev, isbn: extra.isbn || '', url: `https://www.databazeknih.cz/prehled-knihy/${id}`, datePublished: extra.datum || '2020-01-01' })}</script><source srcset="https://www.databazeknih.cz/img/books/1_/${id.split('-').pop()}/bmid_x.webp?v=1">`));
 const vRade = (id, nazev, dil) => `<span class="gray odright_pet">${dil}. v sérii</span> <a class='new' type='book' href='/prehled-knihy/${id}'>${nazev}</a>`;
 function sit() {
-  const w = { rezim: 'ok', dotazu: 0, datum3: '2099-05-01', dily: [['a-1', 'První', 1], ['b-2', 'Druhá', 2], ['c-3', 'Třetí', 3], ['box-9', 'Řada BOX 1-3', 4]] };
+  const w = { rezim: 'ok', dotazu: 0, datum3: '2099-05-01', en: [], dily: [['a-1', 'První', 1], ['b-2', 'Druhá', 2], ['c-3', 'Třetí', 3], ['box-9', 'Řada BOX 1-3', 4]] };
   w.fetch = (u) => {
     w.dotazu++;
     if (w.rezim === 'spadla') throw new Error('Address unavailable');
     if (w.rezim === '503' || w.rezim === '403') return { ...odp('x'), getResponseCode: () => +w.rezim };
     if (w.rezim === 'jina') return odp('<html>úplně nový web</html>');
-    if (u.includes('/serie/rada-7')) return odp(w.dily.map((d) => vRade(...d)).join(''));
-    const d = w.dily.find((x) => u.endsWith('/prehled-knihy/' + x[0]));
-    return odp(d ? stranaDK(...d, { datum: d[0] === 'c-3' ? w.datum3 : '' }) : '');
+    if (u.includes('/serie/rada-7')) return odp((u.includes('lang=en') ? w.en : w.dily).map((d) => vRade(...d)).join(''));
+    const d = [...w.dily, ...w.en].find((x) => u.endsWith('/prehled-knihy/' + x[0]));
+    return odp(d ? stranaDK(d[0], d[1], d[2], d[3] || {}, { datum: d[3]?.datum || (d[0] === 'c-3' ? w.datum3 : ''), isbn: d[3]?.isbn }) : '');
   };
   return w;
 }
@@ -346,4 +346,30 @@ test('čekající kniha bez data se na Koupit nepřepne, ani když web uvádí s
   s.w.dily[1][3] = 0; const p = s.w.fetch; s.ctx.UrlFetchApp.fetch = (u, o) => (u.endsWith('/b-2') ? odp(stranaDK('b-2', 'Wb', 2, { datum: '2015-05-05' })) : p(u, o));
   for (let i = 0; i < 3; i++) { s.ctx.naPozadi(); s.posun(30); }
   assert.equal(s.kn('w2').vlast, 'Čeká na vydání'); assert.equal(s.kn('w2').vyjde, undefined); assert.equal(s.kn('w3').vyjde, '2099-05-01');
+});
+
+test('díl jen v angličtině čeká s anglickou obálkou a po ohlášení českého dostane český název a obálku hned', () => {
+  const w = sit(); w.dily = [['a-1', 'První', 1]];
+  w.en = [['en-11', 'First', 1], ['en-12', 'Second', 2, { isbn: '978-1-4-0', datum: '2025-01-01' }], ['en-13', 'Novella', 2.5], ['en-14', 'Third', 3, { datum: '2099-01-01' }]];
+  const s = sRadou(w); s.ctx.naPozadi();
+  const f = s.kn('d12');
+  assert.deepEqual([f.nazev, f.vlast, f.vyjde, f.dk, f.kStav, f.obalka === f.enObalka], ['Second', 'Čeká na vydání', undefined, undefined, 'Nebudu', true]);
+  assert.equal(s.kn('d13'), undefined); assert.equal(s.kn('d14'), undefined); assert.equal(s.kn('d11'), undefined);
+  // ohlášený název bez obálky: anglická obálka zůstane
+  w.dily.push(['b-2', 'Druhá', 2, { datum: '2099-05-01', isbn: '978-80-1', bezObalky: true }]);
+  s.posun(30); s.ctx.naPozadi(); let g = s.kn('d12');
+  assert.deepEqual([g.nazev, g.vlast, g.vyjde, g.obalka], ['Druhá', 'Čeká na vydání', '2099-05-01', f.obalka]);
+  // česká obálka se objevila
+  delete w.dily[1][3].bezObalky; s.posun(30); s.ctx.naPozadi(); g = s.kn('d12');
+  assert.match(g.obalka, /\/2\/bmid/); assert.equal(s.sync().knihy.length, 3);
+  assert.ok(s.sheets.Katalog.h.some((r) => r[1] === 'Druhá')); assert.ok(!s.sheets.Katalog.h.some((r) => r[1] === 'Second'));
+});
+
+test('anglický díl zapsaný ručně do Katalogu se taky počeští, koupený cizí výtisk ne', () => {
+  const w = sit(); w.dily = [['a-1', 'První', 1], ['b-2', 'Druhá', 2, { datum: '2024-05-01', isbn: '978-80-1' }], ['c-4', 'Čtvrtá', 4, { datum: '2024-05-01' }]];
+  const s = sRadou(w);
+  s.sync([s.nova('r2', { nazev: 'Second', autor: 'Eva Malá', serie: 'Řada', dil: '2', vlast: 'Čeká na vydání', isbn: '978-1405955911' }), s.nova('r4', { nazev: 'Fourth', autor: 'Eva Malá', serie: 'Řada', dil: '4', vlast: 'Koupeno', isbn: '978-1405955912' })]);
+  s.ctx.naPozadi();
+  assert.deepEqual([s.kn('r2').nazev, s.kn('r2').vlast, s.kn('r4').nazev], ['Druhá', 'Koupit', 'Fourth']);
+  assert.equal(s.sync().knihy.length, 4);
 });

@@ -488,6 +488,7 @@ function zCiziny_(q) {
 
 // ---- Obálky: česká má přednost, anglická je náhrada, dokud kniha nevyjde česky ----
 var CESKA = /^https:\/\/www\.databazeknih\.cz\//;
+function maCeskou_(f) { return CESKA.test(f.obalka || '') && f.obalka !== f.enObalka; } // i anglické vydání mívá obálku z Databáze knih
 function obrazek_(r) { return r.getResponseCode() === 200 && /^image\//.test(r.getHeaders()['Content-Type'] || '') && r.getContent().length > 2000; }
 function anglickaObalka_(isbn) {
   isbn = isbn_(isbn);
@@ -705,7 +706,7 @@ function terminy_() {
   var n = poJedne_(ceka, function (z) {
     var k = rozeberDK_(stranka_(z.f.dk)), minule = dal[z.id];
     if (k) precteno++;
-    if (!k || !k.datum) return null;
+    if (!k || !k.datum || (k.isbnKnihy && !/^97880/.test(k.isbnKnihy))) return null; // datum anglického vydání nic neříká o českém
     dal[z.id] = k.datum;
     // Datum, které někdo v appce opravil ručně, se přepíše, až když ho web opravdu změní.
     return k.datum !== z.f.vyjde && ((!z.f.vyjde && k.datum > dnes) || (z.f.vyjde && minule && minule !== k.datum)) ? { id: z.id, f: { vyjde: k.datum } } : null;
@@ -719,7 +720,7 @@ function terminy_() {
 function ceskeObalky_() {
   var P = PropertiesService.getScriptProperties(), kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dal = {}, autori = {};
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
-  var ceka = zive_().filter(function (z) { if (CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return true; })
+  var ceka = zive_().filter(function (z) { if (maCeskou_(z.f)) return false; dal[z.id] = kdy[z.id] || ''; return true; })
     .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
   try {
     return poJedne_(ceka.slice(0, 30), function (z) {
@@ -743,7 +744,7 @@ function stitky_() {
 // Novější česká vydání. Knihy se střídají po kouskách podle id, celá knihovna se projde zhruba za měsíc.
 function novaVydani_() {
   var P = PropertiesService.getScriptProperties(), od = P.getProperty('vydaniOd') || '', kolik = 16;
-  var vse = zive_().filter(function (z) { return /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\//.test(z.f.dk || '') && CESKA.test(z.f.obalka || ''); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+  var vse = zive_().filter(function (z) { return /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\//.test(z.f.dk || '') && maCeskou_(z.f); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
   var ted = vse.filter(function (z) { return z.id > od; }).slice(0, kolik), nove = [], spatne = 0, citelne = 0, zmeny = [];
   if (ted.length) {
     UrlFetchApp.fetchAll(ted.map(function (z) { return { url: z.f.dk.replace('/prehled-knihy/', '/dalsi-vydani/'), muteHttpExceptions: true }; })).forEach(function (r, i) {
@@ -766,8 +767,10 @@ function novaVydani_() {
 }
 
 // ---- Nové díly sérií ----
-// Díl, který v knihovně chybí, se zařadí na Koupit, ohlášený na Čeká na vydání. Co jste jednou vyřadili, se nevrátí.
-var SOUBORY = /\bbox|komplet|kolekce|souborn|omalov|příručk|průvodce|klasická edice|\d\s*[-–]\s*\d/i;
+// Díl, který v knihovně chybí, se zařadí na Koupit, ohlášený na Čeká na vydání. Co vyšlo jen anglicky, čeká na vydání
+// s anglickým názvem a obálkou, a jakmile je české vydání ohlášené, dostane český název a obálku hned.
+// Co jste jednou vyřadili, se nevrátí.
+var SOUBORY = /\bbox|komplet|kolekce|souborn|omalov|příručk|průvodce světem|klasická edice|omnibus|collection|\d\s*[-–]\s*\d/i;
 function noveDily_() {
   var P = PropertiesService.getScriptProperties(), od = P.getProperty('serieOd') || '', vse = ctiKnihy_(), serie = {}, kolik = 14, precteno = 0;
   vse.forEach(function (z) { var k = holy_(z.f.serie); if (k && !z.f.smazano) (serie[k] = serie[k] || []).push(z); });
@@ -785,40 +788,76 @@ function noveDily_() {
   } finally { P.setProperty('serieOd', posledni); }
 }
 function cisloDK_(u) { return (/-(\d+)$/.exec(u || '') || [])[1]; }
-// Vrátí nové díly k zařazení, nebo null, když se výpis série nepovedlo přečíst.
+function vypisSerie_(rada, jazyk) {
+  var dily = [], t, strana = 1;
+  do { t = stranka_(DK + rada + '?lang=' + jazyk + (strana > 1 ? '&page=' + strana : '')); dily = dily.concat(knihyZeStranky_(t)); } while (maDalsi_(t, strana) && ++strana < 7);
+  return dily;
+}
+// Vrátí změny k uložení (nové díly a počeštěné), nebo null, když se výpis série nepovedlo přečíst.
 function chybejiciDily_(mame, vse) {
-  var rada = '', i;
+  var rada = '', i, dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), ted = Date.now();
   var sOdkazem = mame.filter(function (z) { return CESKA.test(z.f.dk || ''); });
   for (i = 0; i < sOdkazem.length && i < 3 && !rada; i++) { var k = rozeberDK_(stranka_(sOdkazem[i].f.dk)); rada = k && k.rada; }
   if (!rada) return null;
-  var dily = [], t, strana = 1;
-  do { t = stranka_(DK + rada + '?lang=cz' + (strana > 1 ? '&page=' + strana : '')); dily = dily.concat(knihyZeStranky_(t)); } while (maDalsi_(t, strana) && ++strana < 7);
-  var klic = holy_(mame[0].f.serie), cisla = {}, dk = {}, nazvy = {};
+  var cz = vypisSerie_(rada, 'cz'), klic = holy_(mame[0].f.serie), cisla = {}, dk = {}, nazvy = {}, zmeny = [];
   vse.forEach(function (z) { // počítají se i vyřazené knihy, ty se nemají vracet
-    if (cisloDK_(z.f.dk)) dk[cisloDK_(z.f.dk)] = true;
-    if (holy_(z.f.serie) === klic) { if (cislo_(z.f.dil)) cisla[cislo_(z.f.dil)] = true; nazvy[holy_(z.f.nazev)] = true; }
+    if (cisloDK_(z.f.dk)) dk[cisloDK_(z.f.dk)] = z;
+    if (holy_(z.f.serie) === klic) { if (cislo_(z.f.dil)) cisla[cislo_(z.f.dil)] = z; nazvy[holy_(z.f.nazev)] = true; }
   });
   // Výpis musí patřit opravdu k téhle sérii.
-  if (!dily.some(function (d) { return dk[cisloDK_(d.cesta)]; })) return null;
-  var chybi = dily.filter(function (d) {
-    var c = cislo_(d.dil);
-    if (!c || cisla[c] || dk[cisloDK_(d.cesta)] || nazvy[holy_(d.nazev)] || SOUBORY.test(d.nazev)) return false;
-    return (cisla[c] = true); // dvě vydání téhož dílu jen jednou
+  if (!cz.some(function (d) { return dk[cisloDK_(d.cesta)]; })) return null;
+  // Stejnou řadu můžete mít rozdělenou pod dvěma názvy, i ty díly už máte.
+  cz.forEach(function (d) { var c = cislo_(d.dil), z = dk[cisloDK_(d.cesta)]; if (c && z && !cisla[c]) cisla[c] = z; });
+  var bylyCz = {}, chybi = [];
+  cz.forEach(function (d) {
+    var c = cislo_(d.dil), z = cisla[c];
+    if (!c || bylyCz[c] || SOUBORY.test(d.nazev)) return;
+    if (z) {
+      // Díl čekal s anglickým názvem a teď má české vydání, třeba jen ohlášené.
+      if (!z.f.smazano && z.f.vlast === 'Čeká na vydání' && !dk[cisloDK_(d.cesta)] && cizi_(z.f)) { bylyCz[c] = true; var p = pocesti_(z, d, dnes, ted); if (p) zmeny.push(p); }
+      return;
+    }
+    if (dk[cisloDK_(d.cesta)] || nazvy[holy_(d.nazev)]) return;
+    bylyCz[c] = true; chybi.push([d, false]); // dvě vydání téhož dílu jen jednou
   });
-  if (chybi.length > 25) return []; // nekonečné sešitové řady by zaplavily seznam, ty si člověk vybírá v appce sám
+  vypisSerie_(rada, 'en').forEach(function (d) {
+    var c = cislo_(d.dil), z = cisla[c];
+    if (!c || bylyCz[c] || SOUBORY.test(d.nazev)) return;
+    if (z) { // máte ho v seznamu, jen je bez obálky
+      if (z.f.smazano || z.f.obalka || z.f.enObalka) return;
+      bylyCz[c] = true;
+      var e = rozeberDK_(stranka_(DK + d.cesta));
+      if (e && e.obalka) zmeny.push({ id: z.id, f: { obalka: e.obalka, enObalka: e.obalka } });
+      return;
+    }
+    if (c !== Math.floor(c) || dk[cisloDK_(d.cesta)] || nazvy[holy_(d.nazev)]) return; // povídky mezi díly ne
+    bylyCz[c] = true; chybi.push([d, true]);
+  });
+  if (chybi.length > 25) return zmeny; // nekonečné sešitové řady by zaplavily seznam, ty si člověk vybírá v appce sám
   var stavPro = function (p) { return mame.every(function (z) { return z.f[p] === 'Nebudu'; }) ? 'Nebudu' : 'TBR'; };
-  var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), vzor = mame[0].f, zmeny = [];
-  chybi.forEach(function (d) {
-    var k = rozeberDK_(stranka_(DK + d.cesta));
-    if (!k) return;
-    var sCislem = mame.every(function (z) { return !z.f.dil || z.f.nazev.indexOf(z.f.serie + ' ' + z.f.dil + ':') === 0; });
+  var vzor = mame[0].f, sCislem = mame.every(function (z) { return !z.f.dil || z.f.nazev.indexOf(z.f.serie + ' ' + z.f.dil + ':') === 0; });
+  chybi.forEach(function (x) {
+    var d = x[0], en = x[1], k = rozeberDK_(stranka_(DK + d.cesta));
+    if (!k || (en && k.datum > dnes)) return; // co nevyšlo ani anglicky, počká
+    var ceka = en || k.datum > dnes;
     var f = { nazev: sCislem ? vzor.serie + ' ' + d.dil + ': ' + k.nazev : k.nazev, autor: vzor.autor, serie: vzor.serie, dil: d.dil, zanr: vzor.zanr, format: 'Kniha', isbn: k.isbnKnihy, anot: k.anot,
-      dk: k.dk || DK + d.cesta, tagy: k.tagy, vlast: k.datum > dnes ? 'Čeká na vydání' : 'Koupit', kStav: stavPro('kStav'), yStav: stavPro('yStav'), pridano: Date.now(), auto: Date.now() };
+      tagy: k.tagy, vlast: ceka ? 'Čeká na vydání' : 'Koupit', kStav: stavPro('kStav'), yStav: stavPro('yStav'), pridano: ted, auto: ted };
     if (k.obalka) f.obalka = k.obalka;
-    if (k.datum > dnes) f.vyjde = k.datum;
+    if (en) f.enObalka = k.obalka || ''; // bez odkazu dk, ten patří až českému vydání
+    else { f.dk = k.dk || DK + d.cesta; if (ceka) f.vyjde = k.datum; }
     zmeny.push({ id: 'd' + cisloDK_(d.cesta), f: f });
   });
   return zmeny;
+}
+function cizi_(f) { return !CESKA.test(f.dk || '') || (isbn_(f.isbn) && !/^97880/.test(isbn_(f.isbn))); }
+function pocesti_(z, d, dnes, ted) {
+  var k = rozeberDK_(stranka_(DK + d.cesta));
+  if (!k || !k.nazev) return null;
+  var f = { nazev: k.nazev, dk: k.dk || DK + d.cesta, isbn: k.isbnKnihy, tagy: k.tagy, auto: ted };
+  if (k.anot) f.anot = k.anot;
+  if (k.obalka) f.obalka = k.obalka; // jinak zůstane anglická a českou hlídá denní hledání obálek
+  if (k.datum > dnes) f.vyjde = k.datum; else if (k.datum) f.vlast = 'Koupit';
+  return { id: z.id, f: f };
 }
 
 // ---- Zálohy, ze kterých jde obnovit ----
@@ -870,7 +909,7 @@ function nactiZalohu_(ss, kdy) {
   return null;
 }
 // Vrátí knihy do podoby ze zálohy. Knihy přidané později zůstanou. Napřed uloží dnešní stav, takže i obnova jde vrátit.
-var NEVRACET = ['kat', 'dk', 'tagy', 'obalka', 'auto', 'pridano', 'vyjde']; // co si automatika drží sama
+var NEVRACET = ['kat', 'dk', 'tagy', 'obalka', 'enObalka', 'auto', 'pridano', 'vyjde']; // co si automatika drží sama
 function obnov_(kdy, jenZkus) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), z = nactiZalohu_(ss, kdy), zmeny = [], zustane = 0;
   if (!kdy || !z) throw new Error('Tahle záloha už není.');
