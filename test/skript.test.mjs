@@ -134,6 +134,12 @@ test('vyřazená kniha z Katalogu zmizí, vrácením se do něj vrátí', () => 
   s.sync(0, [{ id: k, f: { smazano: [false, T() + 1] } }]);
   assert.equal(radek(s, 'Sama').length, 1); assert.equal(s.sync().knihy.length, 3);
 });
+test('nová kniha nad první řádek ji odsune a nic nepřepíše', () => {
+  const s = start(), o = s.sync(), prvni = [...s.sheets.Katalog.h[1]], serie = o.knihy.find((k) => k.f.nazev === prvni[1]).f.serie;
+  assert.ok(serie);
+  s.sync(0, [{ id: 'nulty1', f: { nazev: ['Nultá', T()], autor: ['Jan Vzorný', T()], serie: [serie, T()], dil: ['0.5', T()], vlast: ['Koupit', T()] } }]);
+  assert.equal(s.sheets.Katalog.h[1][1], 'Nultá'); assert.equal(s.sheets.Katalog.h[2][1], prvni[1]); assert.equal(s.sheets.Katalog.h.length, 5);
+});
 test('na cestě se v Katalogu jmenuje jinak a nezacyklí se', () => {
   const s = start(), o = s.sync();
   s.sync(0, [{ id: id(o, 'Druhá kniha'), f: { vlast: ['Čeká na dodání', T()] } }]);

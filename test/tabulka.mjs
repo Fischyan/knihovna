@@ -12,7 +12,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
       getLastColumn: () => Math.max(1, ...h.map((r) => r?.length || 0)),
       getMaxRows: () => Math.max(1000, h.length), hideSheet() { s.skryty = true; return s; }, getFilter: () => null,
       insertRowsAfter(r, n) { while (h.length < r) h.push([]); h.splice(r, 0, ...Array.from({ length: n }, () => [])); },
-      insertRowsBefore(r, n) { s.insertRowsAfter(r - 1, n); }, deleteRow(r) { h.splice(r - 1, 1); },
+      deleteRow(r) { h.splice(r - 1, 1); },
       copyTo: () => list(`Kopie ${nazev}`, h.map((x) => [...x])), setName(n) { delete sheets[s.nazev]; s.nazev = n; sheets[n] = s; return s; }, setFrozenRows() {},
       getRange(r, c, nr = 1, nc = 1) {
         if (typeof r === 'string') return { setNumberFormat() {} };
@@ -28,6 +28,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
           },
           clearContent() { for (let i = 0; i < nr; i++) if (h[r - 1 + i]) for (let j = 0; j < nc; j++) h[r - 1 + i][c - 1 + j] = ''; return o; },
           setNumberFormat: () => o,
+          copyTo: (cil) => cil.setValues(o.getValues()),
         };
         return o;
       },

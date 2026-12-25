@@ -270,7 +270,11 @@ function zapisKatalog_(ss, stav) {
   ukony.reverse().forEach(function (u) { // odspodu, ať se čísla řádků neposouvají
     if (u.smaz) { s.deleteRow(u.j + 2); return; }
     var kam = u.j + 3, kolik = u.vloz.length;
-    if (u.j < 0) s.insertRowsBefore(2, kolik); else s.insertRowsAfter(u.j + 2, kolik);
+    if (u.j < 0) { // nad první knihu: vložit pod ni a posunout ji, jinak by nové řádky vypadly ze součtů v Dashboardu
+      s.insertRowsAfter(2, kolik);
+      s.getRange(2, 1, 1, sirka).copyTo(s.getRange(2 + kolik, 1, 1, sirka));
+      s.getRange(2, 1, 1, sirka).clearContent();
+    } else s.insertRowsAfter(u.j + 2, kolik);
     SLOUPCE.forEach(function (c) {
       if (sl[c[1]] >= 0) zapisSloupec_(ss, s, sl[c[1]] + 1, c[1], u.vloz.map(function (id, n) { return [kam - 2 + n, stav.knihy[id].f[c[1]]]; }));
     });
