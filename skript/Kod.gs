@@ -820,7 +820,8 @@ function chybejiciDily_(mame, vse) {
     if (dk[cisloDK_(d.cesta)] || nazvy[holy_(d.nazev)]) return;
     bylyCz[c] = true; chybi.push([d, false]); // dvě vydání téhož dílu jen jednou
   });
-  vypisSerie_(rada, 'en').forEach(function (d) {
+  // U mangy se anglické díly nehledají, jen české.
+  (mame.some(function (z) { return z.f.zanr === 'Manga'; }) ? [] : vypisSerie_(rada, 'en')).forEach(function (d) {
     var c = cislo_(d.dil), z = cisla[c];
     if (!c || bylyCz[c] || SOUBORY.test(d.nazev)) return;
     if (z) { // máte ho v seznamu, jen je bez obálky
