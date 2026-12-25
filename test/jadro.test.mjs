@@ -62,3 +62,11 @@ test('datum mezi polem v prohlížeči a tabulkou', () => {
   assert.deepEqual(['5.7.2025', '20.11.26', '', 'říjen'].map(J.naIso), ['2025-07-05', '2026-11-20', '', '']);
   assert.deepEqual(['2025-07-05', '0002-07-05', ''].map(J.zIso), ['05.07.2025', '', '']);
 });
+
+test('přehled počítá čtení jen za jednoho člověka, vlastnictví společně', () => {
+  const k = [{ vlast: 'Koupeno', kStav: 'Přečteno', kDatum: '01.02.2025', yStav: 'TBR' }, { vlast: 'Koupeno', kStav: 'Přečteno', yStav: 'Rozečteno', zapujc: 'Ano' }, { vlast: 'Koupit', kStav: 'Odloženo', yStav: 'TBR' }];
+  const y = J.prehled(k, 'y'), kk = J.prehled(k, 'k');
+  assert.deepEqual([y.doma, y.stav.Přečteno, y.stav.Rozečteno, y.stav.TBR, y.tbrDoma, y.stav.Odloženo], [2, 0, 1, 2, 1, 0]);
+  assert.deepEqual([kk.doma, kk.stav.Přečteno, kk.stav.Odloženo, kk.bezData, kk.vlast.Zapůjčeno, kk.vlast.Koupit], [2, 2, 1, 1, 1, 1]);
+  assert.deepEqual(kk.roky, [['2025', 1]]);
+});

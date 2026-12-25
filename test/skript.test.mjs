@@ -205,3 +205,17 @@ test('čekající kniha se v den vydání přesune na Koupit, Nevydáno bez data
   const o = Object.fromEntries(s.sync().knihy.map((k) => [k.id, k.f.vlast]));
   assert.deepEqual([o.n1, o.n2, o.n3], ['Koupit', 'Čeká na vydání', 'Nevydáno']);
 });
+
+test('hledání nové knihy vrátí knihy, série a autory a nic nezapíše', () => {
+  const kniha = `<a href="/prehled-knihy/rada-dil-7"><picture><source srcset="https://www.databazeknih.cz/img/books/1_/7/dil.webp?v=1" type="image/webp"></picture></a>
+    <a class='new' type='book' href='/prehled-knihy/rada-dil-7'>Druhý díl</a><br /><span class='pozn'> 2019, Jan Vzorný </span><a href='/vyhledavani/knihy?q=x&amp;page=2'>2</a>`;
+  const serie = `<span class="gray">2. v sérii</span>\n<a class='biggest odr' href='/prehled-knihy/rada-dil-7' title='x'>Druhý díl</a><span class='pozn'><a href="/serie-autora/jan-1">Jan Vzorný</a>, 2019</span>`;
+  const s = spustSkript(kat(), { fetch: (u) => odp(u.includes('/vyhledavani/knihy') ? kniha : u.includes('/vyhledavani/serie') ? "<a href='/serie/rada-1'>Řada</a><a href='/serie/jina-2'>Jiná</a>" : u.includes('/serie/') ? `<h1>Řada</h1>${serie}` : '') });
+  const klic = s.klic(), pred = JSON.stringify(Object.values(s.sheets).map((l) => l.h));
+  const o = s.post({ akce: 'hledej', klic, q: 'Řada' });
+  assert.deepEqual(o.knihy, [{ nazev: 'Druhý díl', autor: 'Jan Vzorný', rok: '2019', dil: '', nahled: 'https://www.databazeknih.cz/img/books/1_/7/dil.webp', cesta: '/prehled-knihy/rada-dil-7' }]);
+  assert.equal(o.dalsi, true); assert.deepEqual(o.serie, [{ nazev: 'Řada', cesta: '/serie/rada-1' }]);
+  assert.equal(s.post({ akce: 'vypis', klic, cesta: '/serie/rada-1' }).knihy[0].dil, '2');
+  assert.ok(s.post({ akce: 'detail', klic, cesta: '//evil.cz' }).chyba); assert.ok(s.post({ akce: 'hledej', klic: 'x', q: 'Řada' }).chyba);
+  assert.equal(JSON.stringify(Object.values(s.sheets).map((l) => l.h)), pred);
+});

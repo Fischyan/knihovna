@@ -50,6 +50,9 @@ function doPost(e) {
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
     else if (d.akce === 'dohledej') o = dohledejObalky_(+d.vydani);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
+    else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
+    else if (d.akce === 'vypis') o = vypis_(d.cesta, +d.strana);
+    else if (d.akce === 'detail') o = { kniha: detail_(d.cesta) };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -395,6 +398,81 @@ function zOpenLibrary_(isbn) {
     var v = JSON.parse(r.getContentText()).docs[0];
     return v ? { nazev: v.title, autor: (v.author_name || []).join(', '), isbn: isbn } : null;
   } catch (e) { return null; }
+}
+
+// ---- Hledání nové knihy podle názvu, autora nebo série. Nic nezapisuje, o zařazení rozhoduje člověk v appce. ----
+function hledej_(q, strana, jinde) {
+  q = String(q || '').trim().slice(0, 100);
+  if (q.length < 2) throw new Error('Napiš aspoň dvě písmena.');
+  if (jinde) return { knihy: zCiziny_(q) };
+  strana = strana > 1 ? strana : 1;
+  var kde = strana > 1 ? ['knihy'] : ['knihy', 'serie', 'autori'];
+  var s = UrlFetchApp.fetchAll(kde.map(function (k) {
+    return { url: DK + '/vyhledavani/' + k + '?q=' + encodeURIComponent(q) + (strana > 1 ? '&page=' + strana : ''), muteHttpExceptions: true };
+  })).map(function (r) { return r.getResponseCode() === 200 ? r.getContentText('UTF-8') : ''; });
+  if (!s[0]) throw new Error('Databáze knih teď neodpovídá. Zkus to za chvíli.');
+  return { knihy: knihyZeStranky_(s[0]), dalsi: maDalsi_(s[0], strana), serie: odkazy_(s[1], /href=['"](\/serie\/[\w-]+)['"][^>]*>\s*([^<]+?)\s*</g, q), autori: odkazy_(s[2], /<a href='(\/autori\/[\w-]+)'>[\s\S]*?<\/div>\s*([^<]+?)\s*</g, q) };
+}
+// Databáze knih nabízí i jen vzdáleně podobné série a autory, zůstanou ti, kde sedí všechna slova.
+function odkazy_(t, re, q) {
+  var m, v = [], bylo = {}, slova = holy_(q).split(' ');
+  while ((m = re.exec(t || '')) && v.length < 6) {
+    var nazev = cisty_(m[2]), h = holy_(nazev);
+    if (bylo[m[1]] || !slova.every(function (x) { return h.indexOf(x) >= 0; })) continue;
+    bylo[m[1]] = true; v.push({ nazev: nazev, cesta: m[1] });
+  }
+  return v;
+}
+function vypis_(cesta, strana) {
+  if (!/^\/(serie|autori)\/[\w-]+$/.test(cesta || '')) throw new Error('Neplatná adresa.');
+  strana = strana > 1 ? strana : 1;
+  var t = stranka_(DK + cesta.replace('/autori/', '/vydane-knihy/') + (strana > 1 ? '?page=' + strana : ''));
+  if (!t) throw new Error('Databáze knih teď neodpovídá. Zkus to za chvíli.');
+  var n = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(t), nazev = n ? cisty_(n[1]).split('\n')[0].trim() : '', autor = cesta.indexOf('/autori/') === 0;
+  var k = knihyZeStranky_(t);
+  if (autor) k.forEach(function (x) { x.autor = x.autor || nazev; });
+  return { nazev: nazev, knihy: k, dalsi: maDalsi_(t, strana) };
+}
+function maDalsi_(t, strana) { return new RegExp('[?&;]page=' + (strana + 1) + '\\b').test(t); }
+function knihyZeStranky_(t) {
+  var m, v = [], bylo = {}, obr = {}, reO = /<a href="(\/prehled-knihy\/[\w-]+)">((?:(?!<\/a>)[\s\S])*)<\/a>/g;
+  while ((m = reO.exec(t))) { var o = /srcset="(https:\/\/www\.databazeknih\.cz\/img\/books\/[^"?]+\.webp)/.exec(m[2]); if (o && !/\/empty/.test(o[1])) obr[m[1]] = o[1]; }
+  var re = /(?:>([\d.,]+)\. v sérii<\/span>\s*)?<a (?:class='(?:new|biggest odr)' (?:type='book' )?)?href='(\/prehled-knihy\/[\w-]+)'[^>]*>\s*([^<]+?)\s*<\/a>([\s\S]{0,420})/g;
+  while ((m = re.exec(t))) {
+    re.lastIndex -= m[4].length;
+    if (bylo[m[2]]) continue;
+    bylo[m[2]] = true;
+    var info = m[4].split('</span>')[0], rok = /\b((?:19|20)\d\d)\b/.exec(info), a = /serie-autora\/[^>]*>([^<]+)</.exec(info) || /<span class='pozn'>\s*(?:\d{4},)?\s*([^<]+)/.exec(info);
+    v.push({ nazev: cisty_(m[3]), autor: a ? cisty_(a[1]).replace(/\s+/g, ' ').replace(/ \(p\)/g, '') : '', rok: rok ? rok[1] : '', dil: m[1] ? m[1].replace(',', '.') : '', nahled: obr[m[2]] || '', cesta: m[2] });
+  }
+  return v;
+}
+function detail_(cesta) {
+  if (!/^\/prehled-knihy\/[\w-]+$/.test(cesta || '')) throw new Error('Neplatná adresa.');
+  var k = rozeberDK_(stranka_(DK + cesta));
+  if (!k) throw new Error('Údaje o knize se nepodařilo načíst. Zkus to za chvíli.');
+  k.isbn = /^97[89]\d{10}$/.test(k.isbnKnihy) ? k.isbnKnihy : '';
+  k.dk = k.dk || DK + cesta;
+  delete k.isbnKnihy;
+  return k;
+}
+// Knihy, které česky nevyšly.
+function zCiziny_(q) {
+  var v = [], bylo = {}, pridej = function (k) { var x = holy_(k.nazev + ' ' + k.autor); if (k.nazev && !bylo[x]) { bylo[x] = true; v.push(k); } };
+  var r = UrlFetchApp.fetchAll([
+    { url: 'https://openlibrary.org/search.json?q=' + encodeURIComponent(q) + '&fields=title,author_name,first_publish_year,cover_i,isbn&limit=15', muteHttpExceptions: true },
+    { url: 'https://www.googleapis.com/books/v1/volumes?q=' + encodeURIComponent(q) + '&maxResults=10', muteHttpExceptions: true }
+  ]).map(function (x) { try { return x.getResponseCode() === 200 ? JSON.parse(x.getContentText('UTF-8')) : null; } catch (e) { return null; } });
+  ((r[1] || {}).items || []).forEach(function (x) {
+    var i = x.volumeInfo || {}, c = (i.industryIdentifiers || []).filter(function (y) { return y.type === 'ISBN_13'; })[0];
+    pridej({ nazev: String(i.title || ''), autor: (i.authors || []).join(', '), rok: String(i.publishedDate || '').slice(0, 4), isbn: c ? isbn_(c.identifier) : '', anot: cisty_(i.description).slice(0, 1500), zanr: zanr_((i.categories || []).join(' ')) });
+  });
+  ((r[0] || {}).docs || []).forEach(function (x) {
+    var o = x.cover_i ? 'https://covers.openlibrary.org/b/id/' + x.cover_i + '-L.jpg' : '', c = (x.isbn || []).filter(function (y) { return /^97[89]\d{10}$/.test(y); })[0];
+    pridej({ nazev: String(x.title || ''), autor: (x.author_name || []).slice(0, 3).join(', '), rok: String(x.first_publish_year || ''), isbn: c || '', nahled: o, obalka: o });
+  });
+  if (!v.length && !(r[0] && r[1])) throw new Error('Zahraniční katalogy teď neodpovídají. Zkus to za chvíli.');
+  return v;
 }
 
 // ---- Obálky: česká má přednost, anglická je náhrada, dokud kniha nevyjde česky ----

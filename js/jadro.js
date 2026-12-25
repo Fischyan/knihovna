@@ -119,6 +119,23 @@ export function serie(knihy) {
   return m;
 }
 
+// Počty pro stránku Přehled. Čtení jen za jednoho člověka.
+export function prehled(knihy, p) {
+  const { stav, datum } = LIDE[p], v = { doma: 0, tbrDoma: 0, letos: 0, bezData: 0, stav: Object.fromEntries(STAVY.map((s) => [s, 0])), vlast: {}, roky: [] }, roky = {};
+  for (const b of knihy) {
+    const doma = jeDoma(b) || b.vlast === 'Půjčeno';
+    if (doma) v.doma++;
+    v.vlast[b.vlast] = (v.vlast[b.vlast] || 0) + 1;
+    if (zapujcena(b)) v.vlast.Zapůjčeno = (v.vlast.Zapůjčeno || 0) + 1;
+    if (b[stav] in v.stav) v.stav[b[stav]]++;
+    if (b[stav] === 'TBR' && doma) v.tbrDoma++;
+    if (b[stav] === 'Přečteno') { const r = rokZ(b[datum]); if (r) roky[r] = (roky[r] || 0) + 1; else v.bezData++; }
+  }
+  v.letos = roky[new Date().getFullYear()] || 0;
+  v.roky = Object.entries(roky).sort((a, b) => b[0] - a[0]);
+  return v;
+}
+
 // První nepřečtený díl po posledním přečteném. Vrací jen vydané díly, které člověk číst chce.
 export function dalsiDil(s, p) {
   const pole = LIDE[p].stav;
