@@ -201,11 +201,12 @@ function vysledky() {
   if (!k.length && !jinde.length) {
     return `<div class="prazdno"><p>${q ? `„${e(filtr.q)}“ tu není.` : 'Takovou knihu tu nemáte.'}</p><div class="dvoj" style="justify-content:center">${zmeneno() ? '<button class="tlac" data-akce="zrusit">Zrušit filtry</button>' : ''}<button class="tlac bila" data-akce="najit">${I.lupa}Najít na internetu</button></div></div>`;
   }
-  const abc = seznam && !q && filtr.razeni !== 'nove' && k.length > 20;
-  const lista = abc ? `<div class="abc" aria-label="Skočit na písmeno">${[...new Set(polozky.map(podle))].map((p) => `<button data-akce="pismeno:${e(p)}">${e(p)}</button>`).join('')}</div>` : '';
+  const abc = maAbecedu(k.length);
+  const lista = abc ? `<div class="abc" role="group" aria-label="Skočit na písmeno"><h2>Skočit na písmeno</h2>${[...new Set(polozky.map(podle))].map((p) => `<button data-akce="pismeno:${e(p)}">${e(p)}</button>`).join('')}</div>` : '';
   return `${lista}<div class="${abc ? 'sabc' : ''}">${k.length ? `<p class="info">${knih(k.length)}</p>${vykresli(k, !q && filtr.razeni !== 'nove')}` : ''}
     ${jinde.length ? `<section class="rada"><header><h2>Tyhle doma nemáte</h2></header>${vykresli(jinde)}</section>` : ''}${q ? `<div class="dvoj" style="padding:18px var(--okraj)"><button class="tlac" data-akce="najit">${I.lupa}Najít „${e(q)}“ na internetu</button></div>` : ''}</div>`;
 }
+const maAbecedu = (n) => localStorage.pohled !== 'obalky' && !filtr.q.trim() && filtr.razeni !== 'nove' && n > 20;
 const podle = (x) => (x.dily ? pismeno(x.nazev) : filtr.razeni === 'autor' ? pismeno(prijmeni(x.autor)) : pismeno(x.nazev));
 function skupiny(polozky) {
   let minule = null;
@@ -242,13 +243,37 @@ function filtry() {
   const volne = (n, text, raz) => [...pocty(n)].sort((a, b) => cs(raz(a[1].b), raz(b[1].b))).map(([v, x]) => [v, text(x.b), x.c]);
   return `<div class="filtry">${sel('vlast', 'Doma i chybějící', pevne('vlast', ['doma', ...VLASTNICTVI, 'Zapůjčeno'], (v) => (v === 'doma' ? 'Máme doma' : v)))}
     ${sel('zanr', 'Žánr', pevne('zanr', ZANRY))}${sel('serie', 'Série', volne('serie', (b) => String(b.serie || '').trim(), (b) => b.serie || ''))}${sel('autor', 'Autor', volne('autor', (b) => b.autor || '', (b) => `${prijmeni(b.autor)} ${b.autor}`))}
-    ${sel('stav', 'Moje čtení', pevne('stav', STAVY))}${sel('format', 'Formát', pevne('format', FORMATY, fmt))}${zmeneno() ? '<button class="cip" data-akce="zrusit">Zrušit filtry</button>' : ''}</div>
+    ${sel('stav', 'Moje čtení', pevne('stav', STAVY))}${sel('format', 'Formát', pevne('format', FORMATY, fmt))}<button class="cip" data-akce="zrusit" ${zmeneno() ? '' : 'disabled'}>Zrušit filtry</button></div>
     <div class="razeni"><select data-filtr="razeni" aria-label="Řazení">${Object.entries(RAZENI).map(([v, x]) => `<option value="${v}" ${filtr.razeni === v ? 'selected' : ''}>${x}</option>`).join('')}</select>
-    <span>${cip('Seznam', localStorage.pohled !== 'obalky', 'pohled:seznam', 'maly')}${cip('Obálky', localStorage.pohled === 'obalky', 'pohled:obalky', 'maly')}</span></div>`;
+    <span>${cip('Seznam', localStorage.pohled !== 'obalky', 'pohled:seznam', 'maly')}${cip('Obálky', localStorage.pohled === 'obalky', 'pohled:obalky', 'maly')}</span></div>
+    <div class="dvoj hotovo"><button class="tlac" data-akce="zrusit" ${zmeneno() ? '' : 'disabled'}>Zrušit filtry</button><button class="tlac bila" data-akce="panel">Ukázat ${knih(kolik())}</button></div>`;
 }
+const kolik = () => { const q = filtr.q.trim(); return D.seznam().filter((b) => projde(b) && (!q || J.shoda(b, q))).length; };
+// Na telefonu drží nahoře jeden řádek: filtry, abeceda a zrušení filtrů vždy na stejném místě.
+function ovladani() {
+  const zapnute = Object.keys(VYBER).filter((n) => filtr[n] !== PRAZDNY[n]), vse = D.seznam();
+  const popis = (n) => { const v = filtr[n], b = vse.find((x) => VYBER[n](x).includes(v)); return !v ? 'Doma i chybějící' : n === 'serie' ? b?.serie.trim() || v : n === 'autor' ? b?.autor || v : n === 'format' ? fmt(v) : v === 'doma' ? 'Máme doma' : v; };
+  return `<div class="lista"><button class="cip" data-akce="panel:filtry" aria-haspopup="true" ${zapnute.length ? 'aria-pressed="true"' : ''}>Filtry${zapnute.length ? ` (${zapnute.length})` : ''}</button><button class="cip" data-akce="panel:abc" aria-haspopup="true" ${maAbecedu(kolik()) ? '' : 'disabled'}>A–Z</button><button class="cip" data-akce="zrusit" ${zmeneno() ? '' : 'disabled'}>${I.zpet}Zrušit filtry</button></div>
+    ${zapnute.length ? `<div class="aktivni">${zapnute.map((n) => `<button class="cip maly" data-akce="bezfiltru:${n}" aria-label="Zrušit filtr ${e(popis(n))}"><span>${e(popis(n))}</span>${I.zpet}</button>`).join('')}</div>` : ''}`;
+}
+const obnovKnihy = (iFiltry = true) => { $('#ovladani').innerHTML = ovladani(); if (iFiltry) $('#filtry').innerHTML = filtry(); $('#vysledky').innerHTML = vysledky(); };
+// Panel zdola (jen na telefonu). Zavře ho i tlačítko zpět v telefonu.
+let poPanelu = null;
+function otevriPanel(co) {
+  if (document.body.dataset.panel) return;
+  history.scrollRestoration = 'manual';
+  history.pushState({ panel: 1 }, ''); document.body.dataset.panel = co;
+}
+function zavriPanel(pak) { if (!document.body.dataset.panel) return; poPanelu = pak || null; history.back(); }
+addEventListener('popstate', () => {
+  if (!document.body.dataset.panel) return;
+  delete document.body.dataset.panel;
+  const f = poPanelu; poPanelu = null; f?.();
+  setTimeout(() => { history.scrollRestoration = 'auto'; }, 100);
+});
 function hledat() {
-  return ram('hledat', `<h1 class="skryte">Knihy</h1><label class="pole">${I.lupa}<input id="q" type="search" placeholder="Název, autor, série nebo ISBN" value="${e(filtr.q)}" autocomplete="off" enterkeyhint="search"></label><button class="tlac cerv pridat" data-akce="najit">${I.plus}Přidat novou knihu</button>
-    <div id="filtry">${filtry()}</div><div id="vysledky">${vysledky()}</div>`);
+  return ram('hledat', `<h1 class="skryte">Knihy</h1><div class="hledani"><label class="pole">${I.lupa}<input id="q" type="search" placeholder="Název, autor, ISBN" aria-label="Název, autor, série nebo ISBN" value="${e(filtr.q)}" autocomplete="off" enterkeyhint="search"></label><button class="tlac cerv pridat" data-akce="najit" aria-label="Přidat novou knihu">${I.plus}<span>Přidat<span class="jenpc"> novou knihu</span></span></button></div>
+    <div id="ovladani">${ovladani()}</div><button class="zaves" data-akce="panel" aria-label="Zavřít"></button><div id="filtry">${filtry()}</div><div id="vysledky">${vysledky()}</div>`);
 }
 
 function strSerie() {
@@ -595,9 +620,9 @@ function kresliVse(zachovej = true) {
   }
   // Rozepsané hledání se překreslením na pozadí nesmí ztratit.
   const pise = document.activeElement?.id === 'q', odkud = document.activeElement?.getAttribute('href') || '';
-  const fokus = document.activeElement?.dataset?.akce, fx = $('.filtry')?.scrollLeft;
+  const fokus = document.activeElement?.dataset?.akce;
   const pasy = [...document.querySelectorAll('.pas')].map((x) => x.scrollLeft);
-  if (pise && zaklad === 'hledat') $('#vysledky').innerHTML = vysledky();
+  if (pise && zaklad === 'hledat') obnovKnihy(false);
   else {
     const y = scrollY;
     app.innerHTML = STRANKY[zaklad || 'domu']();
@@ -624,7 +649,6 @@ function kresliVse(zachovej = true) {
   if (hlavni === 'sken' && zachovej && sken?.rezim === 'nalez' && sken.kniha) kresliNavrh();
   if (hlavni !== 'form') formular = null;
   if (!['sken', 'najit', 'form'].includes(hlavni)) navrh = null;
-  if (zachovej && fx) $('.filtry')?.scrollTo(fx, 0);
   if (zachovej && fokus) [...document.querySelectorAll('[data-akce]')].find((x) => x.dataset.akce === fokus)?.focus({ preventScroll: true });
   if (zamek && hlavni !== 'sken' && !list.contains(document.activeElement)) list.focus({ preventScroll: true });
   lista();
@@ -633,7 +657,7 @@ let otevrel = '';
 const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || !['domu', 'prehled'].includes(zaklad));
 addEventListener('scroll', lista, { passive: true });
 list.addEventListener('scroll', () => { const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
-addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; hloubka++; const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
+addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; delete document.body.dataset.panel; hloubka++; const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
 let minulaStr = '';
 const zavri = () => (hloubka > 0 ? history.back() : location.replace(`#/${zaklad || 'domu'}`));
 const jdi = (h) => { location.hash = h; };
@@ -662,7 +686,9 @@ const AKCE = {
   podseznam(k) { if (!rozbalene.delete(k)) rozbalene.add(k); kresliVse(); },
   pohled(v) { localStorage.pohled = v; kresliVse(); },
   zrusit() { Object.assign(filtr, PRAZDNY); kresliVse(); },
-  pismeno: (p) => document.getElementById(`p-${p}`)?.scrollIntoView(),
+  pismeno(p) { const skoc = () => document.getElementById(`p-${p}`)?.scrollIntoView(); if (document.body.dataset.panel) zavriPanel(skoc); else skoc(); },
+  panel(co) { if (co) otevriPanel(co); else zavriPanel(); },
+  bezfiltru(n) { filtr[n] = PRAZDNY[n]; obnovKnihy(); },
   koupeno: (id) => zmen(id, { vlast: 'Koupeno', pridano: Date.now() }, 'Přidáno na poličku'),
   smazat(id) { const b = D.kniha(id); zavri(); zmen(id, { smazano: true }, `${b.nazev}: vyřazeno`); },
   upravit: (id) => jdi(`#/form/${id}`),
@@ -746,12 +772,12 @@ addEventListener('pagehide', dopis);
 document.addEventListener('visibilitychange', () => { if (document.hidden) dopis(); });
 document.addEventListener('input', (ev) => {
   if (ev.target.dataset.pole) ulozPole(ev.target, 800);
-  if (ev.target.id === 'q') { filtr.q = ev.target.value; $('#vysledky').innerHTML = vysledky(); } });
+  if (ev.target.id === 'q') { filtr.q = ev.target.value; obnovKnihy(); } });
 document.addEventListener('change', async (ev) => {
   const t = ev.target;
   if (t.id === 'navrh-vyjde') navrh.vyjde = t.value;
   if (t.id === 'navrh-datum') navrh.datum = t.value;
-  if (t.dataset.filtr) { const n = t.dataset.filtr, x = $('.filtry').scrollLeft; filtr[n] = t.value; $('#filtry').innerHTML = filtry(); $('#vysledky').innerHTML = vysledky(); $('.filtry').scrollLeft = x; $(`[data-filtr=${n}]`).focus({ preventScroll: true }); }
+  if (t.dataset.filtr) { const n = t.dataset.filtr; filtr[n] = t.value; obnovKnihy(); $(`[data-filtr=${n}]`).focus({ preventScroll: true }); }
   if (t.dataset.pole) ulozPole(t, 250);
   if (t.dataset.zapujc) { const id = t.dataset.zapujc; await zmen(id, t.checked ? { zapujc: 'Ano' } : { zapujc: '', komu: '' }, t.checked ? 'Zapůjčeno' : 'Zase doma'); if (t.checked) { kresliVse(); $(`[data-pole="${id}:komu"]`)?.focus(); } }
   if (t.dataset.soubor && t.files[0]) {
@@ -762,15 +788,8 @@ document.addEventListener('change', async (ev) => {
     t.value = '';
   }
 });
-document.addEventListener('pointermove', (ev) => {
-  if (!ev.buttons || !abcTah) return;
-  const b = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.abc button');
-  if (b && b !== abcTah) { abcTah = b; AKCE.pismeno(b.textContent); }
-});
 // Obálka, která nejde stáhnout, nechá jen prázdné místo.
 document.addEventListener('error', (ev) => { if (ev.target.matches?.('.obal img')) ev.target.remove(); }, true);
-let abcTah = null;
-document.addEventListener('pointerdown', (ev) => { abcTah = ev.target.closest('.abc button'); if (abcTah) abcTah.releasePointerCapture?.(ev.pointerId); });
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const [co, id] = ev.target.dataset.form.split(':'), d = Object.fromEntries(new FormData(ev.target));
@@ -793,6 +812,8 @@ document.addEventListener('submit', async (ev) => {
   return undefined;
 });
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && document.body.dataset.panel) { zavriPanel(); return; }
+  if (ev.key === 'Enter' && ev.target.id === 'q') ev.target.blur(); // schová klávesnici
   if (ev.key === 'Escape' && document.body.classList.contains('zamek')) zavri();
   // Lomítko otevře hledání jako na jiných webech.
   if (ev.key === '/' && ja() && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { ev.preventDefault(); jdi('#/hledat'); setTimeout(() => $('#q')?.focus(), 60); }
