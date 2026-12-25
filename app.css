@@ -118,7 +118,7 @@ main.domu{padding-top:0}
 .filtry{display:flex;gap:8px;overflow-x:auto;padding:12px var(--okraj);scrollbar-width:none}
 .filtry::-webkit-scrollbar{display:none}
 .filtry select,.razeni select,.cip{appearance:none;height:38px;border-radius:19px;border:1px solid var(--cara);background:none;padding:0 14px;font-size:14px;flex:none;max-width:200px}
-.filtry option,.razeni option{background:var(--deska)}
+option{background-color:var(--deska);color:var(--text);font-weight:400}
 .filtry select,.razeni select{padding-right:32px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%239a8f8d' stroke-width='1.800'/%3E%3C/svg%3E") no-repeat right 12px center/12px}
 .filtry .ano{background-color:#fff}
 .filtry .ano,.cip[aria-pressed=true]{background-color:#fff;color:#151213;border-color:#fff;font-weight:700}
