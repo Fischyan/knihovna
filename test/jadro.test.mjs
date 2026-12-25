@@ -49,3 +49,11 @@ test('abeceda po česku: Č za C, Ch za H, čísla dílů podle velikosti', () =
   assert.equal(J.pismeno('1984'), '#');
   assert.equal(J.klicAutora('K. A. Tuckerová'), J.klicAutora('K. A. Tucker'));
 });
+
+test('jiné ISBN: díly se stejným názvem se nezamění', () => {
+  const kn = ['1', '2'].map((dil) => ({ nazev: 'Berserk', autor: 'Kentaró Miura', serie: 'Berserk', dil, isbn: `978802000000${dil}` }));
+  const u = { nazev: 'Berserk', autor: 'Kentaró Miura', isbn: '9788074498749' };
+  assert.equal(J.podobna(kn, u), null);
+  assert.equal(J.podobna(kn, { ...u, dil: '2' }), kn[1]);
+  assert.equal(J.podobna(kn, { ...u, dil: '3' }), null);
+});

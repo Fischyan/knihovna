@@ -161,12 +161,14 @@ export function podobna(knihy, u) {
     const bn = bezDiakritiky(b.nazev), bd = cisloDilu(b.dil);
     const stejnyAutor = !prijm.length || !b.autor || kmeny(b.autor).some((k) => prijm.includes(k));
     if (!stejnyAutor) continue;
-    if (dil !== null && bd !== null && dil !== bd && u.serie) continue;
+    if (dil !== null && bd !== null && dil !== bd && (u.serie || bn === n)) continue;
     let s = 0;
     if (bn === n) s = 10;
     else if (dil !== null && bd === dil && klicSerie(b.serie) && (klicSerie(b.serie) === klicSerie(u.serie) || n.startsWith(klicSerie(b.serie)))) s = 9;
     else if (bn.length > 4 && n.length > 4 && cislaSedi(bn, n) && (bn.endsWith(' ' + n) || n.endsWith(' ' + bn) || bn.startsWith(n + ' ') || n.startsWith(bn + ' '))) s = 6;
     if (jineIsbn && s < 9) continue;
+    // Díly se stejným názvem (Berserk) bez čísla dílu nerozliší, ptát se na první z nich by mátlo.
+    if (jineIsbn && dil === null && knihy.some((x) => x !== b && bezDiakritiky(x.nazev) === bn)) continue;
     if (s && dil !== null && bd === dil) s += 1;
     if (s > skore) { skore = s; nej = b; }
   }
