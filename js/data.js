@@ -128,7 +128,8 @@ async function srovnejTed() {
     localStorage.srovnano = Date.now();
     stav.sync = 'hotovo'; stav.chyba = '';
     if (fronta.size) srovnejBrzy(300);
-    dotahniObalky();
+    stav.katalog = o.katalog || '';
+    dotahniObalky().then(dohledejObalky);
   } catch (e) {
     stav.sync = navigator.onLine ? 'chyba' : 'offline';
     stav.chyba = e.message;
@@ -161,6 +162,18 @@ export async function dotahniObalky() {
     }
   } catch { /* zkusí se při dalším srovnání */ }
   tahaji = false;
+}
+
+// Jednou denně: knihám bez české obálky zkusí skript najít českou, a když není, aspoň anglickou.
+async function dohledejObalky() {
+  const dnes = new Date().toDateString();
+  if (localStorage.dohledano === dnes || !spojeni.je || !navigator.onLine) return;
+  localStorage.dohledano = dnes;
+  try {
+    let o, nove = 0;
+    for (let i = 0; i < 4; i++) { o = await volej('dohledej', {}, 120000); nove += o.nove; if (!o.zbyva) break; }
+    if (nove) srovnejBrzy(0);
+  } catch { /* zkusí se zítra */ }
 }
 
 // ---- Záloha do souboru ----

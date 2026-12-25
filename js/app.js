@@ -74,6 +74,15 @@ const pocet = (n, a, b, c) => `${n} ${n === 1 ? a : n > 1 && n < 5 ? b : c}`;
 const dilu = (n) => pocet(n, 'díl', 'díly', 'dílů'), knih = (n) => pocet(n, 'kniha', 'knihy', 'knih');
 
 // ---- Obrazovky ----
+// Vstup, který Google pustí jen majiteli tabulky. Vrátí ho sem už s klíčem, takže se nic neopisuje.
+const VSTUP = 'https://script.google.com/macros/s/AKfycbzXZHkTnR3m4zzyVifi8o-6mJykemQM3swIur5tACq868M_TecWRc_OdOQyYRDyHWQ/exec';
+function neznam() {
+  return `<div class="kdo"><h1>Knihovna</h1><p>Tohle zařízení se ještě musí jednou propojit. Pak už si to pamatuje.</p>
+    <a class="tlac bila" href="${VSTUP}">Přihlásit se účtem Google</a>
+    <p class="info">Kamča: v propojené appce otevři zelenou tečku nahoře, dej Propojit další telefon a kód vyfoť fotoaparátem.</p></div>`;
+}
+const odkazDomu = () => `${location.origin}${location.pathname}#klic=${encodeURIComponent(btoa(JSON.stringify([D.spojeni.url, D.spojeni.klic])))}`;
+let qr = '';
 function kdoCte() {
   return `<div class="kdo"><h1>Kdo si dnes čte?</h1><div class="lide">${Object.entries(LIDE)
     .map(([k, p]) => `<button data-akce="kdo:${k}"><span class="ava ${k}">${p.jmeno[0]}</span>${p.jmeno}</button>`).join('')}</div></div>`;
@@ -195,10 +204,10 @@ function nastaveni() {
   return ram('', `<h1 class="nadpis">Vaše knihovna</h1><div class="nast">
     <section class="cisla"><div><b>${k.filter((b) => !nemam(b)).length}</b><span>knih doma</span></div>${Object.entries(LIDE).map(([p, l]) => `<div><b>${cte(p).length}</b><span>${l.jmeno} ${l.cetl}, letos ${letos(p)}</span></div>`).join('')}</section>
     <section><h2>Propojená zařízení</h2><p>${e(text)}${f ? ` Čeká ${pocet(f, 'změna', 'změny', 'změn')}.` : ''}${kdy ? ` Naposledy ${new Date(kdy).toLocaleString('cs', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ''}</p>
-      ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="sdilet">Poslat odkaz do dalšího zařízení</button></div><p>Kdo má tenhle odkaz, uvidí celou knihovnu. Posílejte ho jen sobě navzájem.</p>`
+      ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="qr">${qr ? 'Schovat kód' : 'Propojit další telefon'}</button></div>${qr ? `<div class="qr">${qr}</div><p>Vyfoť kód fotoaparátem v druhém telefonu a otevři odkaz. Stačí jednou. Kód nikomu jinému neukazuj, otevírá celou knihovnu.</p><button class="tlac" data-akce="sdilet">Radši poslat odkaz</button>` : ''}`
     : '<form class="form" style="padding:0" data-form="spojit"><label>Odkaz ke knihovně<input name="odkaz" autocomplete="off" placeholder="https://…#klic=…"></label><button class="tlac bila">Propojit</button></form>'}</section>
     ${instalace ? '<section><h2>Ikona na ploše</h2><p>Knihovna se pak otevírá jako běžná aplikace.</p><button class="tlac cerv" data-akce="instalovat">Přidat na plochu</button></section>' : ''}
-    <section><h2>Záloha do souboru</h2><p>Kromě ní se knihy samy zapisují do tabulky knížky, na list Záloha appky.</p><div class="dvoj"><button class="tlac" data-akce="vyvoz">Uložit zálohu</button><label class="tlac">Načíst zálohu<input type="file" accept=".json,application/json" data-soubor="nacti" hidden></label></div></section>
+    <section><h2>Záloha do souboru</h2><p>Kromě ní se všechno samo zapisuje do tabulky knížky, na listy Katalog a Záloha appky.${D.stav.katalog ? ` Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}` : ''}</p><div class="dvoj"><button class="tlac" data-akce="vyvoz">Uložit zálohu</button><label class="tlac">Načíst zálohu<input type="file" accept=".json,application/json" data-soubor="nacti" hidden></label></div></section>
     <section><p>Obálky a popisy: <a href="https://www.databazeknih.cz" target="_blank" rel="noopener">Databáze knih</a> a <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</p></section></div>`);
 }
 
@@ -348,6 +357,7 @@ function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch
 
 const STRANKY = { domu, hledat, serie: strSerie, koupit, nastaveni };
 function kresliVse(zachovej = true) {
+  if (!D.spojeni.je && !D.seznam().length && cesta()[0] !== 'nastaveni') { list.hidden = true; document.body.classList.remove('zamek'); app.innerHTML = neznam(); return; }
   if (!ja()) { list.hidden = true; document.body.classList.remove('zamek'); app.innerHTML = kdoCte(); return; }
   const [c, q] = cesta(), [hlavni, ...zb] = c.split('/');
   const prekryv = ['kniha', 'rada', 'form', 'sken'].includes(hlavni);
@@ -407,8 +417,13 @@ const AKCE = {
   srovnat: () => D.srovnej(),
   posun(smer, el) { const p = el.parentElement.querySelector('.pas'); p.scrollBy({ left: smer * p.clientWidth * 0.85, behavior: 'smooth' }); },
   rozbal: (_, el) => el.classList.toggle('krat'),
+  async qr() {
+    if (qr) qr = '';
+    else { const { default: kod } = await import('../vendor/qrcode.js'); const q = kod(0, 'L'); q.addData(odkazDomu()); q.make(); qr = q.createSvgTag({ cellSize: 4, margin: 16, scalable: true }); }
+    kresliVse();
+  },
   async sdilet() {
-    const url = `${location.origin}${location.pathname}#klic=${encodeURIComponent(btoa(JSON.stringify([D.spojeni.url, D.spojeni.klic])))}`;
+    const url = odkazDomu();
     if (navigator.share) await navigator.share({ title: 'Naše knihovna', url }).catch(() => {});
     else { await navigator.clipboard.writeText(url); toast('Odkaz je zkopírovaný'); }
   },

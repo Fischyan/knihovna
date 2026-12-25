@@ -8,5 +8,6 @@ V tomhle repozitáři je jen prázdná appka. **Žádné knihy, ceny ani stavy �
 - `sw.js`: ukládá appku do zařízení; při každé změně souborů zvedni `VERZE`
 - `skript/Kod.gs`: Apps Script k tabulce (úložiště, záloha, dohledání podle ISBN)
 - `vendor/`: čtečka kódů [zbar-wasm](https://github.com/undecaf/zbar-wasm) (LGPL 2.1), použije se tam, kde ji nemá prohlížeč
+- `vendor/qrcode.js`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), kód pro propojení dalšího telefonu
 
 Zkoušky: `npm test`
