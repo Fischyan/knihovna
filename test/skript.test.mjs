@@ -163,6 +163,7 @@ test('cizí kniha dostane anglickou obálku a po českém vydání českou', () 
   const ob = () => s.post({ akce: 'sync', klic, od: 0, zmeny: [] }).knihy[0].f.obalka;
   ob(); s.post({ akce: 'dohledej', klic });
   assert.equal(ob(), 'https://images-na.ssl-images-amazon.com/images/P/0316340146.01.LZZZZZZZ.jpg');
+  const ted = Date.now(); while (Date.now() <= ted); // ve stejné milisekundě by novější obálka nepřebila starší
   cesky = true; s.vlast.obalkyKdy = '{}'; s.post({ akce: 'dohledej', klic });
   assert.equal(ob(), 'https://www.databazeknih.cz/img/books/1_/12/bmid_d.webp');
 });
