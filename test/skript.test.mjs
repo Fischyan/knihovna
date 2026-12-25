@@ -63,7 +63,7 @@ test('ohlášený díl se po vydání přesune na Koupit', () => {
   const s = start(), z = (vyjde) => ({ nazev: [vyjde, 1], autor: ['A', 1], vlast: ['Nevydáno', 1], vyjde: [vyjde, 1] });
   s.sync(0, [{ id: 'n1', f: z('2020-01-01') }, { id: 'n2', f: z('2999-01-01') }]);
   const o = Object.fromEntries(s.sync().knihy.map((k) => [k.id, k.f.vlast]));
-  assert.deepEqual([o.n1, o.n2], ['Koupit', 'Nevydáno']);
+  assert.deepEqual([o.n1, o.n2], ['Koupit', 'Čeká na vydání']);
 });
 test('obálky stahuje jen z povolené adresy', () => {
   const videno = [], s = spustSkript(kat(), { fetch: (u) => { videno.push(u); return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'image/webp' }), getContent: () => [1, 2] }; } });
@@ -164,7 +164,7 @@ test('cizí kniha dostane anglickou obálku a po českém vydání českou', () 
   ob(); s.post({ akce: 'dohledej', klic });
   assert.equal(ob(), 'https://images-na.ssl-images-amazon.com/images/P/0316340146.01.LZZZZZZZ.jpg');
   const ted = Date.now(); while (Date.now() <= ted); // ve stejné milisekundě by novější obálka nepřebila starší
-  cesky = true; s.vlast.obalkyKdy = '{}'; s.post({ akce: 'dohledej', klic });
+  cesky = true; s.vlast.prace = '{}'; s.post({ akce: 'dohledej', klic });
   assert.equal(ob(), 'https://www.databazeknih.cz/img/books/1_/12/bmid_d.webp');
 });
 
@@ -200,11 +200,11 @@ test('zapůjčení, vlastní poznámky a dvoumístný rok data dojdou do Katalog
   assert.deepEqual([f.yPozn, f.kPoznSerie], ['dobrá\ndruhý řádek', 'k sérii']);
 });
 
-test('čekající kniha se v den vydání přesune na Koupit, Nevydáno bez data zůstane', () => {
+test('čekající kniha se v den vydání přesune na Koupit, zrušené Nevydáno bez data přejde na Čeká', () => {
   const s = start();
   s.sync(0, [['n1', 'Čeká na vydání', '2020-01-01'], ['n2', 'Čeká na vydání', '2999-01-01'], ['n3', 'Nevydáno', '']].map(([id, vlast, vyjde]) => ({ id, f: { nazev: [id, 1], autor: ['A', 1], vlast: [vlast, 1], vyjde: [vyjde, 1] } })));
   const o = Object.fromEntries(s.sync().knihy.map((k) => [k.id, k.f.vlast]));
-  assert.deepEqual([o.n1, o.n2, o.n3], ['Koupit', 'Čeká na vydání', 'Nevydáno']);
+  assert.deepEqual([o.n1, o.n2, o.n3], ['Koupit', 'Čeká na vydání', 'Čeká na vydání']);
 });
 
 test('hledání nové knihy vrátí knihy, série a autory a nic nezapíše', () => {
@@ -228,4 +228,122 @@ test('štítky: podrobné žánry a štítky bez obecných, doplní se i starš�
   f([{ id: f().id, f: { dk: ['https://www.databazeknih.cz/prehled-knihy/x-1', 5] } }]);
   s.post({ akce: 'dohledej', klic });
   assert.equal(f().f.tagy, 'Romány; Fantasy; magie, kouzla');
+});
+
+// ---- Automatika na pozadí ----
+const stranaDK = (id, nazev, dil, extra = {}) => `<div class="book_detail_serie_info"><a href='/serie/rada-7?lang=cz' title='Řada'>x</a> <b> ${dil}. díl</b><h1><script type="application/ld+json">${JSON.stringify({ '@type': 'Book', name: nazev, isbn: extra.isbn || '', url: `https://www.databazeknih.cz/prehled-knihy/${id}`, datePublished: extra.datum || '2020-01-01' })}</script><source srcset="https://www.databazeknih.cz/img/books/1_/${id.split('-').pop()}/bmid_x.webp?v=1">`;
+const vRade = (id, nazev, dil) => `<span class="gray odright_pet">${dil}. v sérii</span> <a class='new' type='book' href='/prehled-knihy/${id}'>${nazev}</a>`;
+function sit() {
+  const w = { rezim: 'ok', dotazu: 0, datum3: '2099-05-01', dily: [['a-1', 'První', 1], ['b-2', 'Druhá', 2], ['c-3', 'Třetí', 3], ['box-9', 'Řada BOX 1-3', 4]] };
+  w.fetch = (u) => {
+    w.dotazu++;
+    if (w.rezim === 'spadla') throw new Error('Address unavailable');
+    if (w.rezim === '503' || w.rezim === '403') return { ...odp('x'), getResponseCode: () => +w.rezim };
+    if (w.rezim === 'jina') return odp('<html>úplně nový web</html>');
+    if (u.includes('/serie/rada-7')) return odp(w.dily.map((d) => vRade(...d)).join(''));
+    const d = w.dily.find((x) => u.endsWith('/prehled-knihy/' + x[0]));
+    return odp(d ? stranaDK(...d, { datum: d[0] === 'c-3' ? w.datum3 : '' }) : '');
+  };
+  return w;
+}
+function sRadou(w = sit(), knih = 1) {
+  const s = spustSkript({ Katalog: [HL, ['Jiný Autor', 'Samostatná', '-', '', 'Román', 'Kniha', 'Koupeno', '', 'TBR', '', 'TBR']] }, { fetch: w.fetch }), klic = s.klic(), t = Date.now() - 1e6;
+  const sync = (zmeny = []) => s.post({ akce: 'sync', klic, od: 0, zmeny });
+  const nova = (id, f) => ({ id, f: Object.fromEntries(Object.entries(f).map(([p, h]) => [p, [h, t]])) });
+  sync(w.dily.slice(0, knih).map((d) => nova('k' + d[2], { nazev: d[1], autor: 'Eva Malá', serie: 'Řada', dil: String(d[2]), zanr: 'Fantasy', vlast: 'Koupeno', kStav: 'Nebudu', yStav: 'TBR', dk: `https://www.databazeknih.cz/prehled-knihy/${d[0]}` })));
+  const posun = (hodin) => { const p = JSON.parse(s.vlast.prace || '{}'); for (const k in p) for (const q of ['pokus', 'ok', 'chybaOd']) if (p[k][q]) p[k][q] -= hodin * 36e5; s.vlast.prace = JSON.stringify(p); if (s.vlast.pozadi) s.vlast.pozadi -= hodin * 36e5; };
+  return { ...s, w, sync, nova, posun, klicek: klic, prace: () => JSON.parse(s.vlast.prace), kn: (id) => sync().knihy.find((z) => z.id === id)?.f };
+}
+
+test('nové díly série se zařadí samy, ohlášený čeká na vydání, soubor a vyřazené ne', () => {
+  const s = sRadou();
+  s.ctx.naPozadi();
+  assert.deepEqual([s.kn('d2').vlast, s.kn('d2').kStav, s.kn('d2').yStav, s.kn('d2').autor], ['Koupit', 'Nebudu', 'TBR', 'Eva Malá']);
+  assert.deepEqual([s.kn('d3').vlast, s.kn('d3').vyjde], ['Čeká na vydání', '2099-05-01']);
+  assert.equal(s.kn('d9'), undefined);
+  assert.ok(s.kn('d2').auto);
+  s.sync([{ id: 'd2', f: { smazano: [true, Date.now() + 5] } }]);
+  s.posun(30); s.ctx.naPozadi();
+  assert.equal(s.kn('d2').smazano, true); assert.equal(s.sync().knihy.length, 4);
+});
+
+test('výpadek webu nic nepřeskočí, zapíše se, zkouší se znovu a po opravě doběhne', () => {
+  for (const rezim of ['spadla', '503', '403', 'jina']) {
+    const w = sit(); w.rezim = rezim;
+    w.dily = Array.from({ length: 8 }, (_, i) => [`k-${i + 1}`, `Kniha ${i + 1}`, i + 1]);
+    const s = sRadou(w, 8);
+    s.ctx.naPozadi();
+    assert.ok(s.prace().stitky.chyba, rezim); assert.equal(s.prace().stitky.ok, undefined);
+    assert.equal(s.prace().srovnani.chyba, undefined); assert.ok(s.prace().zaloha.ok); // výpadek webu nesmí zastavit zálohu
+    if (rezim !== 'jina') { assert.ok(s.prace().serie.chyba); assert.ok(!s.vlast.serieOd); assert.equal(Object.entries(JSON.parse(s.vlast.obalkyKdy)).filter(([k, x]) => /^k\d$/.test(k) && x).length, 0); }
+    const pred = w.dotazu; s.ctx.naPozadi(); assert.equal(w.dotazu, pred, 'hned znovu neklepe');
+    w.rezim = 'ok'; s.posun(1); s.ctx.naPozadi();
+    assert.equal(s.prace().stitky.chyba, undefined, rezim); assert.equal(s.kn('k1').tagy, '');
+  }
+});
+
+test('při dlouhém výpadku se pokusy ředí a po třech dnech se ozve i Google e-mailem', () => {
+  const w = sit(); w.rezim = '503'; const s = sRadou(w);
+  let behu = 0, minule = w.dotazu;
+  for (let h = 0; h < 48; h++) { s.ctx.naPozadi(); if (w.dotazu > minule) behu++; minule = w.dotazu; s.posun(1); }
+  assert.ok(behu >= 5 && behu < 30, String(behu));
+  s.posun(48);
+  assert.throws(() => s.ctx.naPozadi(), /už přes 3 dny se nedaří/);
+});
+
+test('jedna vadná stránka ostatní nezdrží', () => {
+  const w = sit(), puvodni = w.fetch; w.dily = Array.from({ length: 6 }, (_, i) => [`k-${i + 1}`, `Kniha ${i + 1}`, i + 1]);
+  w.fetch = (u) => (u.endsWith('/k-2') ? { ...odp('x'), getResponseCode: () => 500 } : puvodni(u));
+  const s = sRadou(w, 6); s.ctx.naPozadi();
+  assert.equal(s.kn('k6').tagy, ''); assert.equal(s.kn('k2').tagy, undefined); assert.equal(s.prace().stitky.chyba, undefined);
+});
+
+test('posunuté datum vydání se převezme, ruční oprava se nepřepíše', () => {
+  const s = sRadou(); s.ctx.naPozadi();
+  s.w.datum3 = '2099-06-01'; s.posun(30); s.ctx.naPozadi();
+  assert.equal(s.kn('d3').vyjde, '2099-05-01'); // první pohled si jen zapamatuje, co web říká
+  s.w.datum3 = '2099-07-01'; s.posun(30); s.ctx.naPozadi();
+  assert.equal(s.kn('d3').vyjde, '2099-07-01');
+  s.sync([{ id: 'd3', f: { vyjde: ['2099-08-08', Date.now() + 5] } }]); s.posun(30); s.ctx.naPozadi();
+  assert.equal(s.kn('d3').vyjde, '2099-08-08');
+});
+
+test('appka zastoupí spouštěč, jen když neběží, a dva běhy se nepotkají', () => {
+  const s = sRadou(), volej = () => s.post({ akce: 'dohledej', klic: s.klicek });
+  assert.ok(volej().nove > 0); assert.equal(s.sync().automatika.pozadi, 0);
+  s.posun(30); s.ctx.naPozadi(); s.posun(1); const d = s.w.dotazu; volej(); assert.equal(s.w.dotazu, d);
+  s.posun(30); s.vlast.zamceno = true; volej(); assert.equal(s.w.dotazu, d);
+});
+
+test('záloha: obnova vrátí změny i smazané, nové nechá a jde vzít zpátky', () => {
+  const s = sRadou(sit(), 2), zal = () => s.sync().automatika.zalohy, obnov = (kdy, opravdu) => s.post({ akce: 'obnov', klic: s.klicek, kdy, opravdu });
+  s.ctx.ulozZalohu_('denní');
+  assert.equal(s.ctx.ulozZalohu_('denní'), false); // beze změny se neukládá znovu
+  const kdy = zal()[0][0], ted = Date.now() + 1; while (Date.now() <= ted + 1);
+  s.sync([{ id: 'k1', f: { smazano: [true, ted], yStav: ['Přečteno', ted], yDatum: ['01.01.2027', ted] } }, s.nova('nova', { nazev: 'Později', vlast: 'Koupeno' })]);
+  assert.deepEqual(obnov(kdy, false), { knih: 1, zustane: 1 }); assert.equal(s.kn('k1').smazano, true); // dotaz nic nemění
+  obnov(kdy, true);
+  assert.deepEqual([s.kn('k1').smazano, s.kn('k1').yStav, s.kn('k1').yDatum, s.kn('nova').nazev], [false, 'TBR', '', 'Později']);
+  assert.ok(s.sheets.Katalog.h.some((r) => r[1] === 'První'));
+  const pred = zal().find((z) => z[2]); while (Date.now() <= ted + 9);
+  obnov(pred[0], true); assert.equal(s.kn('k1').yStav, 'Přečteno'); assert.equal(s.kn('k1').smazano, true);
+  assert.ok(obnov('2001-01-01 00:00:00', true).chyba);
+});
+
+test('záloh zůstane rozumně a poškozený řádek se opraví z poslední', () => {
+  const s = sRadou(sit(), 1); s.ctx.ulozZalohu_('denní');
+  const r = s.sheets['Zálohy k obnovení'].h, vzor = r[1];
+  r.splice(1, 1, ...Array.from({ length: 60 }, (_, i) => [new Date(Date.now() - (60 - i) * 864e5).toISOString().slice(0, 19).replace('T', ' '), 1, 'x', 'denní', vzor[4]]));
+  s.ctx.ulozZalohu_('denní');
+  assert.equal(s.sheets['Zálohy k obnovení'].h.length - 1, 11);
+  s.sheets.Appka.h.find((x) => x[0] === 'k1')[2] = 'omylem přepsáno'; assert.equal(s.kn('k1').nazev, 'První');
+  assert.equal(JSON.parse(s.sheets.Appka.h.find((x) => x[0] === 'k1')[2]).f.nazev, 'První');
+});
+
+test('čekající kniha bez data se na Koupit nepřepne, ani když web uvádí staré vydání', () => {
+  const s = sRadou(), dk = 'https://www.databazeknih.cz/prehled-knihy/';
+  s.sync(['b-2', 'c-3'].map((x) => s.nova('w' + x[2], { nazev: 'W' + x, autor: 'B', vlast: 'Čeká na vydání', dk: dk + x })));
+  s.w.dily[1][3] = 0; const p = s.w.fetch; s.ctx.UrlFetchApp.fetch = (u, o) => (u.endsWith('/b-2') ? odp(stranaDK('b-2', 'Wb', 2, { datum: '2015-05-05' })) : p(u, o));
+  for (let i = 0; i < 3; i++) { s.ctx.naPozadi(); s.posun(30); }
+  assert.equal(s.kn('w2').vlast, 'Čeká na vydání'); assert.equal(s.kn('w2').vyjde, undefined); assert.equal(s.kn('w3').vyjde, '2099-05-01');
 });

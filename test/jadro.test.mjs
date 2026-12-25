@@ -70,3 +70,15 @@ test('přehled počítá čtení jen za jednoho člověka, vlastnictví společn
   assert.deepEqual([kk.doma, kk.stav.Přečteno, kk.stav.Odloženo, kk.bezData, kk.vlast.Zapůjčeno, kk.vlast.Koupit], [2, 2, 1, 1, 1, 1]);
   assert.deepEqual(kk.roky, [['2025', 1]]);
 });
+
+test('hlídač varuje, když automatika stojí, dlouho selhává nebo se zařízení nesrovnalo', () => {
+  const ted = 1e12, h = 36e5, p = (o) => ({ pozadi: ted - h, prace: { serie: { ok: ted - h, ...o } } });
+  assert.equal(J.hlidac(p({}), 0, ted).varovani, '');
+  assert.equal(J.hlidac(p({ chyba: 'x', chybaOd: ted - 2 * h }), 0, ted).varovani, '');
+  assert.match(J.hlidac(p({ chyba: 'x', chybaOd: ted - 30 * h }), 0, ted).varovani, /nové díly sérií/);
+  assert.match(J.hlidac(p({ ok: ted - 80 * h }), 0, ted).varovani, /nové díly/);
+  assert.match(J.hlidac({ pozadi: ted - 30 * h, prace: {} }, 0, ted).varovani, /přestala běžet/);
+  assert.match(J.hlidac({ pozadi: 0, prace: {} }, 0, ted).varovani, /není zapnutá/);
+  assert.match(J.hlidac(p({}), ted - 25 * h, ted).varovani, /nesrovnalo/);
+  assert.equal(J.hlidac(null, 0, ted).varovani, '');
+});

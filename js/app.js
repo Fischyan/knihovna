@@ -50,7 +50,7 @@ const fmt = (f) => FMT[f]?.[0] || f;
 const formaty = J.formaty;
 const format = (b) => formaty(b).map((f) => `<span class="fmt">${FMT[f]?.[1] || I.kniha}${e(fmt(f))}</span>`).join('');
 const nemam = (b) => !J.jeDoma(b) && b.vlast !== 'Půjčeno';
-const STUHY = { Koupit: 'Koupit', 'Čeká na dodání': 'Na cestě', 'Čeká na vydání': 'Vyjde', Nevydáno: 'Nevyšlo', Půjčeno: 'Půjčeno' };
+const STUHY = { Koupit: 'Koupit', 'Čeká na dodání': 'Na cestě', 'Čeká na vydání': 'Vyjde', Půjčeno: 'Půjčeno' };
 // Hlavní žánr a podrobnější štítky z Databáze knih. V knihovně ukážou podobné knihy.
 const tagy = (b, odkazy) => {
   const z = b.zanr || 'Ostatní', dalsi = J.tagy(b), tag = (t, h, tr = '') => (odkazy ? `<a class="tag ${tr}" href="#/hledat?${h}">${e(t)}</a>` : `<span class="tag ${tr}">${e(t)}</span>`);
@@ -148,12 +148,15 @@ function domu() {
   }
   const c = J.prehled(k, ja());
   h += `<a class="souhrn" href="#/prehled"><span><b>${c.doma}</b> doma</span><span class="b-precteno"><b>${c.stav.Přečteno}</b> přečteno</span><span class="b-rozecteno"><b>${c.stav.Rozečteno}</b> čtu</span><span class="b-tbr"><b>${c.stav.TBR}</b> TBR</span>${I.vpravo}</a>`;
+  const pozor = J.hlidac(D.stav.automatika, D.spojeni.je && navigator.onLine && D.stav.sync === 'chyba' ? +localStorage.srovnano : 0).varovani;
+  if (pozor) h += `<a class="pozor" href="#/nastaveni">${I.info}<span>${e(pozor)}</span>${I.vpravo}</a>`;
   const kody = odlozene();
   if (kody.length) h += `<section class="rada"><header><h2>Kódy k dohledání</h2></header><div class="cipy" style="padding:0 var(--okraj)">${kody.map((i) => cip(i, false, `dohledat:${i}`)).join('')}</div></section>`;
   const cte = k.filter((b) => b[p.stav] === 'Rozečteno');
   if (cte.some((b) => b.id !== tip?.[0].id)) h += rada('Rozečtené', cte.map((b) => ({ b })));
   h += rada('Další díl čeká doma', dalsi.filter((b) => !nemam(b)).map((b) => ({ b })));
   h += rada('Nově v knihovně', nove.map((b) => ({ b })));
+  h += rada('Našly se nové díly', k.filter((b) => nemam(b) && b.auto > Date.now() - 30 * 864e5).sort((a, b) => b.auto - a.auto).map((b) => ({ b })));
   h += rada('Doma k přečtení', sloz(promichej(tbr), rady), '#/hledat?vlast=doma&stav=TBR');
   h += rada('Dokoupit další díl', dalsi.filter((b) => b.vlast === 'Koupit').map((b) => ({ b })), '#/koupit');
   h += rada('Brzy vyjde', brzy().map((b) => ({ b })), '#/koupit');
@@ -325,8 +328,7 @@ function prehled() {
     ${cteni('Odloženo', 'Odloženo', jedna(mam('Odloženo')))}
     ${police('Zapůjčeno', 'Zapůjčeno', jedna(k.filter(J.zapujcena)))}
     ${police('Koupit', 'Koupit', sloz(k.filter((b) => b.vlast === 'Koupit'), rady))}
-    ${police('Čeká na vydání', 'Čeká na vydání', jedna(brzy()))}
-    ${police('Nevydáno', 'Nevydáno')}`, 'domu');
+    ${police('Čeká na vydání', 'Čeká na vydání', jedna(brzy()))}`, 'domu');
 }
 
 function nastaveni() {
@@ -338,23 +340,39 @@ function nastaveni() {
       ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="qr">${qr ? 'Schovat kód' : 'Propojit další telefon'}</button></div>${qr ? `<div class="qr">${qr}</div><p>Vyfoť kód fotoaparátem v druhém telefonu a otevři odkaz. Stačí jednou. Kód nikomu jinému neukazuj, otevírá celou knihovnu.</p><button class="tlac" data-akce="sdilet">Radši poslat odkaz</button>` : ''}`
     : '<form class="form" style="padding:0" data-form="spojit"><label>Odkaz ke knihovně<input name="odkaz" autocomplete="off" placeholder="https://…#klic=…"></label><button class="tlac bila">Propojit</button></form>'}</section>
     ${instalace ? '<section><h2>Ikona na ploše</h2><p>Knihovna se pak otevírá jako běžná aplikace.</p><button class="tlac cerv" data-akce="instalovat">Přidat na plochu</button></section>' : ''}
+    ${automatika()}
     ${D.stav.katalog ? `<section><p>Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}</p></section>` : ''}
     <section><p>Obálky a popisy: <a href="https://www.databazeknih.cz" target="_blank" rel="noopener">Databáze knih</a> a <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</p></section></div>`);
 }
 
+const cas = (t) => new Date(t).toLocaleString('cs', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
+const denZalohy = (z) => { const [d, h] = z.split(' '); return `${d.split('-').reverse().map(Number).join('. ')} ${h.slice(0, 5)}`; };
+let obnova = null; // záloha, na kterou se appka ptá
+function automatika() {
+  const a = D.stav.automatika;
+  if (!a) return '';
+  const { rady, varovani } = J.hlidac(a);
+  return `<section><h2>Automatika na pozadí</h2><p class="${varovani ? 'zle' : ''}">${varovani ? e(varovani) : `Běží sama každou hodinu, appka u toho otevřená být nemusí. Naposledy ${cas(a.pozadi)}.`}</p>
+    <ul class="prace">${rady.map((r) => `<li class="${r.zle ? 'zle' : ''}"><span>${r.nazev}</span><span>${r.ok ? cas(r.ok) : 'ještě neproběhlo'}</span>${r.chyba ? `<small>Poslední pokus se nepovedl, zkusí se znovu. ${e(r.chyba)}</small>` : ''}</li>`).join('')}</ul></section>
+    <section><h2>Zálohy k obnovení</h2>${obnova ? `<p>${obnova.knih ? `Ze zálohy ${denZalohy(obnova.kdy)} se vrátí ${knih(obnova.knih)}.${obnova.zustane ? ` ${knih(obnova.zustane)} z pozdější doby ${obnova.zustane === 1 ? 'zůstane' : 'zůstanou'}.` : ''} Dnešní stav se napřed uloží, takže to jde vzít zpátky.` : `Záloha ${denZalohy(obnova.kdy)} je stejná jako dnešní stav.`}</p>
+      <div class="dvoj">${obnova.knih ? '<button class="tlac cerv" data-akce="obnovit">Obnovit</button>' : ''}<button class="tlac" data-akce="zaloha:">Zpátky</button></div>`
+    : a.zalohy.length ? `<p>Vyber den, ke kterému se má knihovna vrátit. Nic se nezmění, dokud to nepotvrdíš.</p><div class="cipy">${[...a.zalohy].reverse().map(([kdy, n, pred]) => `<button class="cip" data-akce="zaloha:${e(kdy)}">${denZalohy(kdy)}, ${knih(n)}${pred ? ', před obnovou' : ''}</button>`).join('')}</div>` : '<p>První záloha se teprve uloží.</p>'}</section>`;
+}
+
 // ---- Karta knihy a série ----
 const mujStav = (b) => `<span class="stavek ${barva(b[LIDE[ja()].stav])}">${e(b[LIDE[ja()].stav])}</span>`;
-const dily = (s, id, rychle) => s.dily.map((b) => `<div class="dil" ${b.id === id ? 'aria-current="true"' : ''}><a href="#/kniha/${e(b.id)}"><span class="cis">${e(b.dil || '')}</span>${obal(b)}<div><h3>${e(b.nazev)}</h3><small>${format(b)}${rychle && !J.zapujcena(b) && !b.vyjde ? '' : stitek(b)}${rychle && ['TBR', 'Přečteno'].includes(b[LIDE[ja()].stav]) ? '' : mujStav(b)}${rychle && b[LIDE[ja()].stav] === 'Přečteno' && b[LIDE[ja()].datum] ? `<span>${e(b[LIDE[ja()].datum])}</span>` : ''}</small></div></a>${rychle ? tlacitka(b) : ''}</div>`).join('');
+const dily = (s, id, rychle) => s.dily.map((b) => `<div class="dil" ${b.id === id ? 'aria-current="true"' : ''}><a href="#/kniha/${e(b.id)}"><span class="cis">${e(b.dil || '')}</span>${obal(b)}<div><h3>${e(b.nazev)}</h3><small>${format(b)}${rychle && !J.zapujcena(b) && !b.vyjde ? '' : stitek(b)}${rychle && ['TBR', 'Přečteno', 'Nebudu'].includes(b[LIDE[ja()].stav]) ? '' : mujStav(b)}${rychle && b[LIDE[ja()].stav] === 'Přečteno' && b[LIDE[ja()].datum] ? `<span>${e(b[LIDE[ja()].datum])}</span>` : ''}</small></div></a>${rychle ? tlacitka(b) : ''}</div>`).join('');
 // Rychlé změny přímo v přehledu série, bez otevírání jednotlivých dílů.
 const poleData = (b, p = LIDE[ja()]) => (b[p.stav] === 'Přečteno' ? `<label class="udaj">Přečteno dne<input type="date" max="${J.naIso(J.dnes())}" value="${J.naIso(b[p.datum])}" data-pole="${e(b.id)}:${p.datum}"></label>` : '');
-const tlacitka = (b, stavy = ['TBR', 'Přečteno']) => {
+const tlacitka = (b, stavy = ['TBR', 'Přečteno', 'Nebudu']) => {
   const p = LIDE[ja()].stav;
   return `<div class="rychle"><div>${stavy.map((v) => cip(v, b[p] === v, `stav:${b.id}:${p}:${v}`, `maly ${barva(v)}`)).join('')}</div><div>${VLASTNICTVI.map((v) => cip(v, b.vlast === v, `vlast:${b.id}:${v}`, `maly ${barva(v)}`)).join('')}</div></div>`;
 };
-// Co by hromadné tlačítko v sérii změnilo. Přečtené a rozečtené díly „Zbytek do TBR“ nechá být, nevydané se přeskočí.
+// Co by hromadné tlačítko v sérii změnilo. Přečtené a rozečtené díly nechá „Zbytek do TBR“ i „Zbytek nebudu“ být, nevydané se přeskočí.
 const HROMADNE = {
   precteno: ['Všechno přečteno', 'Přečteno', (b, p) => b[p] !== 'Přečteno' && !J.nevyslo(b), (p) => ({ [p]: 'Přečteno', [LIDE[ja()].datum]: J.dnes() })],
   tbr: ['Zbytek do TBR', 'TBR', (b, p) => !['TBR', 'Přečteno', 'Rozečteno'].includes(b[p]), (p) => ({ [p]: 'TBR' })],
+  nebudu: ['Zbytek nebudu', 'Nebudu', (b, p) => !['Nebudu', 'Přečteno', 'Rozečteno'].includes(b[p]), (p) => ({ [p]: 'Nebudu' })],
   koupit: ['Chybějící koupit', 'Koupit', (b) => nemam(b) && !J.nevyslo(b) && !['Koupit', 'Čeká na dodání'].includes(b.vlast), () => ({ vlast: 'Koupit' })],
   koupeno: ['Všechno koupeno', 'Koupeno', (b) => nemam(b) && !J.nevyslo(b), () => ({ vlast: 'Koupeno', pridano: Date.now() })],
 };
@@ -728,6 +746,18 @@ const AKCE = {
     const url = odkazDomu();
     if (navigator.share) await navigator.share({ title: 'Naše knihovna', url }).catch(() => {});
     else { await navigator.clipboard.writeText(url); toast('Odkaz je zkopírovaný'); }
+  },
+  async zaloha(...casti) {
+    const kdy = casti.filter((x) => typeof x === 'string').join(':');
+    if (!kdy) { obnova = null; return kresliVse(); }
+    try { obnova = { kdy, ...(await D.obnov(kdy, false)) }; kresliVse(); } catch (x) { toast(x.message); }
+    return undefined;
+  },
+  async obnovit() {
+    const { kdy } = obnova;
+    toast('Obnovuju, chvíli to potrvá');
+    try { const o = await D.obnov(kdy, true); obnova = null; await D.srovnej(); toast(`Vráceno: ${knih(o.knih)}`); } catch (x) { toast(x.message); }
+    kresliVse();
   },
   async instalovat() { await instalace?.prompt(); instalace = null; kresliVse(); },
   dohledat(isbn) { sken = { rezim: 'hledam', isbn }; jdi('#/sken'); naKod(isbn); },

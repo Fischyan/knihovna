@@ -1,5 +1,5 @@
 // Celá appka se uloží do telefonu, takže se otevře i bez signálu. Knihy a obálky drží IndexedDB.
-const VERZE = 'knihovna-v13';
+const VERZE = 'knihovna-v14';
 const SOUBORY = ['./', 'app.css', 'manifest.webmanifest', 'ikona.svg', 'ikona-192.png', 'ikona-512.png',
   'js/app.js', 'js/jadro.js', 'js/data.js', 'js/sken.js', 'vendor/zbar.js', 'vendor/zbar.wasm', 'vendor/qrcode.js',
   'fonty/bebas.woff2', 'fonty/bebas-ext.woff2', 'fonty/figtree.woff2', 'fonty/figtree-ext.woff2'];

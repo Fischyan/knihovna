@@ -6,7 +6,7 @@ V tomhle repozitáři je jen prázdná appka. **Žádné knihy, ceny ani stavy �
 
 - `index.html`, `app.css`, `js/`: appka bez sestavování, nasazuje ji GitHub Pages z větve `gh-pages` (`git push origin main main:gh-pages`)
 - `sw.js`: ukládá appku do zařízení; při každé změně souborů zvedni `VERZE`
-- `skript/Kod.gs`: Apps Script k tabulce (úložiště, záloha, dohledání podle ISBN)
+- `skript/Kod.gs`: Apps Script k tabulce (úložiště, zálohy k obnovení, dohledání podle ISBN a automatika na pozadí: časový spouštěč volá každou hodinu `naPozadi`)
 - `vendor/`: čtečka kódů [zbar-wasm](https://github.com/undecaf/zbar-wasm) (LGPL 2.1), použije se tam, kde ji nemá prohlížeč
 - `vendor/qrcode.js`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), kód pro propojení dalšího telefonu
 

@@ -7,9 +7,9 @@ export const LIDE = {
 export const druhy = (p) => (p === 'k' ? 'y' : 'k');
 
 export const STAVY = ['TBR', 'Rozečteno', 'Přečteno', 'Odloženo', 'Nebudu'];
-// „Čeká na vydání“ má ohlášené české vydání, „Nevydáno“ česky zatím ohlášené není.
-export const VLASTNICTVI = ['Koupit', 'Koupeno', 'Čeká na vydání', 'Nevydáno'];
-export const nevyslo = (b) => b.vlast === 'Čeká na vydání' || b.vlast === 'Nevydáno';
+// „Čeká na vydání“ platí i pro knihu, která zatím nemá ohlášené datum.
+export const VLASTNICTVI = ['Koupit', 'Koupeno', 'Čeká na vydání'];
+export const nevyslo = (b) => b.vlast === 'Čeká na vydání';
 export const ZANRY = ['Romantasy', 'Fantasy', 'Dark romance', 'Romance', 'Manga', 'Komixy', 'Thriller', 'Sci-fi', 'Horor', 'Román', 'Gamebook', 'Ostatní'];
 export const FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
 
@@ -208,3 +208,25 @@ export function podobna(knihy, u) {
 const cislaSedi = (a, b) => (a.match(/\d+/g) || []).join() === (b.match(/\d+/g) || []).join();
 // „Tuckerová“ a „Tucker“ mají dát stejný kmen.
 export const kmeny = (autor) => bezDiakritiky(autor).split(' ').filter((w) => w.length > 2).map((w) => w.replace(/ova$/, '').slice(0, 6));
+
+// ---- Hlídání automatiky ----
+const PRACE = [
+  ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['terminy', 'Data vydání'],
+  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'],
+];
+const DEN = 864e5;
+// Vrátí řádky do nastavení a jednu větu na úvodní stránku, když něco dlouho neběží.
+export function hlidac(a, srovnano = 0, ted = Date.now()) {
+  if (srovnano && ted - srovnano > DEN) return { rady: [], varovani: 'Tohle zařízení se už přes den nesrovnalo s tabulkou.' };
+  if (!a) return { rady: [], varovani: '' };
+  const bezi = ted - a.pozadi < DEN + 2 * 36e5;
+  const rady = PRACE.map(([k, nazev]) => {
+    const z = a.prace[k] || {};
+    // Bez spouštěče nemá práce kdy proběhnout, to hlásí samostatná věta.
+    return { nazev, ok: z.ok || 0, chyba: z.chyba || '', zle: z.chyba ? ted - z.chybaOd > DEN : bezi && !!z.ok && ted - z.ok > 3 * DEN };
+  });
+  const zle = rady.filter((r) => r.zle).map((r) => r.nazev.toLowerCase());
+  const varovani = bezi ? (zle.length ? `Déle než den se nedaří: ${zle.join(', ')}.` : '')
+    : `Automatika na pozadí ${a.pozadi ? 'přestala běžet' : 'ještě není zapnutá'}, zastupuje ji jen otevřená appka.`;
+  return { rady, varovani };
+}

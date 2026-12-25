@@ -284,6 +284,13 @@ body:has(.sken-ob) #toast{bottom:auto;top:calc(env(safe-area-inset-top) + 14px)}
 .rok>b{font:400 calc(var(--karta)*1.25)/.74 Bebas,sans-serif;color:var(--noc);-webkit-text-stroke:3px #8b7f80;paint-order:stroke;margin-right:4px;padding-left:4px}
 .rok>span{grid-column:2;font-weight:700;padding-top:6px}
 .souhrn{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:6px var(--okraj) 18px;padding:12px 14px;background:var(--deska);border-radius:8px;text-decoration:none;font-size:14px;max-width:640px}
+.pozor{display:flex;align-items:center;gap:10px;margin:6px var(--okraj);padding:12px 14px;min-height:44px;border-radius:8px;background:var(--deska);border-left:4px solid var(--zlata);text-decoration:none;font-size:14px;max-width:640px}
+.pozor svg{width:18px;height:18px;flex:none}.pozor svg:last-child{margin-left:auto;color:var(--tlum)}
+.nast .cip{max-width:none;white-space:nowrap}
+.prace{list-style:none;margin:0;padding:0;font-size:14px}
+.prace li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:9px 0;border-top:1px solid var(--deska)}
+.prace li span:last-of-type{color:var(--tlum)}.prace small{flex-basis:100%;color:var(--tlum)}
+.nast .zle,.prace .zle span{color:var(--zlata)!important}
 .souhrn b{color:var(--b,#fff)}.souhrn svg{width:18px;height:18px;margin-left:auto;color:var(--tlum)}
 .tlac.pridat{margin:10px var(--okraj) 4px}
 .tlac:disabled{opacity:.55}

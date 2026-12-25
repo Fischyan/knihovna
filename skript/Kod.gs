@@ -48,7 +48,8 @@ function doPost(e) {
     if (d.klic !== klic_()) o = { chyba: 'Odkaz ke knihovně už neplatí.' };
     else if (d.akce === 'sync') o = sync_(d);
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
-    else if (d.akce === 'dohledej') o = dohledejObalky_(+d.vydani);
+    else if (d.akce === 'dohledej') o = zastup_();
+    else if (d.akce === 'obnov') o = obnov_(String(d.kdy || ''), !d.opravdu);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
     else if (d.akce === 'vypis') o = vypis_(d.cesta, +d.strana);
@@ -68,7 +69,7 @@ function sync_(d) {
     var stav = { knihy: {}, radek: {}, rev: 0, zmenene: {}, zaklad: {}, novyZaklad: {} };
     radky.forEach(function (r, i) {
       if (!r[0]) return;
-      var z = JSON.parse(r[2]); z.id = String(r[0]); z.rev = +r[1];
+      var z = radekKnihy_(ss, r, i + 2, stav); z.id = String(r[0]); z.rev = +r[1];
       stav.knihy[z.id] = z; stav.radek[z.id] = i + 2; stav.rev = Math.max(stav.rev, z.rev);
       if (r[3]) stav.zaklad[z.id] = JSON.parse(r[3]);
     });
@@ -98,8 +99,17 @@ function sync_(d) {
     var od = +d.od || 0, ven = [];
     if (od > stav.rev) od = 0;
     for (var id in stav.knihy) if (stav.knihy[id].rev > od) ven.push({ id: id, f: stav.knihy[id].f, t: stav.knihy[id].t });
-    return { rev: stav.rev, knihy: ven, katalog: chybaKatalogu };
-  } finally { zamek.releaseLock(); }
+    return { rev: stav.rev, knihy: ven, katalog: chybaKatalogu, automatika: stavAutomatiky_(ss) };
+  } finally { SpreadsheetApp.flush(); zamek.releaseLock(); } // napřed dopsat, ať druhý telefon nečte starý stav
+}
+// Když někdo v listu Appka omylem přepíše data knihy, vezme se z poslední zálohy, ať se nezastaví celá knihovna.
+function radekKnihy_(ss, r, cislo, stav) {
+  try { var z = JSON.parse(r[2]); if (z.f && z.t) return z; } catch (e) { /* poškozený řádek */ }
+  stav.zaloha = stav.zaloha || nactiZalohu_(ss) || {};
+  var stara = stav.zaloha[String(r[0])];
+  if (!stara) throw new Error('V listu Appka je poškozený řádek ' + cislo + ' a v záloze není.');
+  stav.zmenene[String(r[0])] = true;
+  return stara;
 }
 function listData_(ss) {
   var s = ss.getSheetByName(LIST_DATA);
@@ -167,7 +177,7 @@ function zRadku_(r, sl) {
   return f;
 }
 var VYCHOZI = { vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR', format: 'Kniha', zanr: 'Ostatní' };
-var NEROZHODNE = { vlast: ['Koupit', 'Čeká na vydání', 'Nevydáno'], kStav: ['TBR'], yStav: ['TBR'] };
+var NEROZHODNE = { vlast: ['Koupit', 'Čeká na vydání'], kStav: ['TBR'], yStav: ['TBR'] };
 
 function prevezmiKatalog_(ss, stav, poprve) {
   var s = ss.getSheetByName(LIST_KATALOG);
@@ -379,7 +389,8 @@ function vysloUz_(stav) {
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
   for (var id in stav.knihy) {
     var f = stav.knihy[id].f;
-    if ((f.vlast === 'Čeká na vydání' || f.vlast === 'Nevydáno') && f.vyjde && f.vyjde <= dnes) sluc_(stav, id, { vlast: 'Koupit' }, Date.now());
+    if (f.vlast === 'Nevydáno') sluc_(stav, id, { vlast: 'Čeká na vydání' }, (stav.knihy[id].t.vlast || 0) + 1); // zrušený stav
+    if (f.vlast === 'Čeká na vydání' && f.vyjde && f.vyjde <= dnes) sluc_(stav, id, { vlast: 'Koupit' }, Math.max(Date.now(), (stav.knihy[id].t.vlast || 0) + 1));
   }
 }
 
@@ -491,9 +502,16 @@ function anglickaObalka_(isbn) {
   for (var j = 0; j < u.length; j++) try { if (obrazek_(UrlFetchApp.fetch(u[j], { muteHttpExceptions: true }))) return u[j]; } catch (e) { /* další zdroj */ }
   return '';
 }
+// Na pozadí se výpadek pozná od stránky, která opravdu není (404), aby se kniha při výpadku nepřeskočila.
+var hlidejVypadek = false, precteno_ = 0;
 function stranka_(u) {
-  try { var r = UrlFetchApp.fetch(u, { muteHttpExceptions: true }); return r.getResponseCode() === 200 ? r.getContentText('UTF-8') : ''; } catch (e) { return ''; }
+  var r;
+  try { r = UrlFetchApp.fetch(u, { muteHttpExceptions: true }); } catch (e) { if (hlidejVypadek) throw e; return ''; }
+  if (hlidejVypadek && vypadek_(r)) throw new Error('Databáze knih neodpovídá (' + r.getResponseCode() + ').');
+  precteno_++;
+  return r.getResponseCode() === 200 ? r.getContentText('UTF-8') : '';
 }
+function vypadek_(r) { return [200, 404, 410].indexOf(r.getResponseCode()) < 0; }
 function ceskaObalka_(f, autori) {
   var isbn = isbn_(f.isbn), k = null;
   if (CESKA.test(f.dk || '')) k = rozeberDK_(stranka_(f.dk));
@@ -532,64 +550,21 @@ function vydaniZeStranky_(t, formaty, ted) {
   }
   return null;
 }
-// Knihy se střídají po kouskách podle abecedy id, takže se celá knihovna projde zhruba za měsíc.
-function novaVydani_(knihy, kolik) {
-  var P = PropertiesService.getScriptProperties(), od = P.getProperty('vydaniOd') || '';
-  var vse = knihy.filter(function (z) { return /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\//.test(z.f.dk || '') && CESKA.test(z.f.obalka || ''); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
-  var ted = vse.filter(function (z) { return z.id > od; }).slice(0, kolik), zmeny = [];
-  if (ted.length) {
-    var odp = UrlFetchApp.fetchAll(ted.map(function (z) { return { url: z.f.dk.replace('/prehled-knihy/', '/dalsi-vydani/'), muteHttpExceptions: true }; })), nove = [];
-    odp.forEach(function (r, i) {
-      var u = r.getResponseCode() === 200 && vydaniZeStranky_(r.getContentText('UTF-8'), formaty_(ted[i].f.format || 'Kniha').split(', '), ted[i].f.obalka);
-      if (u) nove.push([ted[i].id, u.replace(/\/([^\/]+)$/, '/bmid_$1'), u]);
-    });
-    if (nove.length) UrlFetchApp.fetchAll(nove.map(function (n) { return { url: n[1], muteHttpExceptions: true }; })).forEach(function (r, i) {
-      zmeny.push({ id: nove[i][0], f: { obalka: [obrazek_(r) ? nove[i][1] : nove[i][2], Date.now()] } });
-    });
-  }
-  P.setProperty('vydaniOd', ted.length < kolik ? '' : ted[ted.length - 1].id);
-  return { zmeny: zmeny, konec: ted.length < kolik };
-}
-// Appka to spouští jednou denně na pozadí, pokaždé pár knih, které českou obálku nemají.
-function dohledejObalky_(vydani) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), s = listData_(ss), P = PropertiesService.getScriptProperties();
-  var kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), dal = {};
-  var vse = (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; }).filter(function (z) { return !z.f.smazano; });
-  var ceka = vse.filter(function (z) { if ( CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return dal[z.id] !== dnes; })
-    .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
-  var zmeny = [], autori = {}, ted = Date.now();
-  ceka.slice(0, 12).forEach(function (z) {
-    var k = ceskaObalka_(z.f, autori), u = k ? k.obalka : z.f.obalka ? '' : anglickaObalka_(z.f.isbn);
-    dal[z.id] = dnes;
-    if (u) zmeny.push({ id: z.id, f: k ? { obalka: [u, ted], dk: [k.dk, ted] } : { obalka: [u, ted] } });
-  });
-  // Knihy bez štítků si je po troškách doplní.
-  vse.filter(function (z) { return z.f.tagy === undefined && CESKA.test(z.f.dk || ''); }).slice(0, 10).forEach(function (z) {
-    var k = rozeberDK_(stranka_(z.f.dk));
-    if (k) zmeny.push({ id: z.id, f: { tagy: [k.tagy, ted] } });
-  });
-  var v = novaVydani_(vse, Math.min(vydani || 15, 60));
-  zmeny = zmeny.concat(v.zmeny);
-  if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
-  P.setProperty('obalkyKdy', JSON.stringify(dal));
-  return { nove: zmeny.length, zbyva: Math.max(0, ceka.length - 12), konec: v.konec };
-}
 function zDatabazeKnih_(isbn) {
-  try {
-    var r = UrlFetchApp.fetch(DK + '/search?q=' + isbn, { muteHttpExceptions: true });
-    return r.getResponseCode() === 200 ? rozeberDK_(r.getContentText('UTF-8'), isbn) : null;
-  } catch (e) { return null; }
+  var t = stranka_(DK + '/search?q=' + isbn);
+  return t ? rozeberDK_(t, isbn) : null;
 }
 function rozeberDK_(t, isbn) {
   var m, re = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g, k = null;
   while ((m = re.exec(t))) { try { var j = JSON.parse(m[1]); if (j['@type'] === 'Book') k = j; } catch (e) { /* jiný blok */ } }
   if (!k || (isbn && k.isbn && isbn_(k.isbn) !== isbn)) return null;
-  var s = /book_detail_serie_info">([\s\S]{0,900}?)<h1/.exec(t), nazev = s && /href='\/serie\/[^']*' title='([^']*)'/.exec(s[1]), dil = s && />\s*([\d.,]+)\. díl/.exec(s[1]);
+  var s = /book_detail_serie_info">([\s\S]{0,900}?)<h1/.exec(t), nazev = s && /href='\/serie\/[^']*' title='([^']*)'/.exec(s[1]), dil = s && />\s*([\d.,]+)\. díl/.exec(s[1]), rada = s && /href='(\/serie\/[\w-]+)/.exec(s[1]);
   var popis = /<p class='new2 odtop'>([\s\S]*?)<\/p>/.exec(t), ob = /srcset="([^"?]*\/bmid_[^"?]*\.webp)/.exec(t);
   return {
     isbnKnihy: isbn_(k.isbn), nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
     serie: nazev ? cisty_(nazev[1]) : '', dil: dil ? dil[1].replace(',', '.') : '', zanr: zanr_([].concat(k.genre || []).join(' ')),
-    anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || '', tagy: tagy_(k.genre, t)
+    anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || '', tagy: tagy_(k.genre, t),
+    rada: rada ? rada[1] : '', datum: /^\d{4}-\d\d-\d\d$/.test(k.datePublished || '') ? k.datePublished : ''
   };
 }
 // Podrobnější žánry a štítky, na kartě se ukazují pod hlavním žánrem. Štítek může obsahovat čárku, proto středník.
@@ -629,4 +604,285 @@ function obalky_(url) {
     var r = odp[i++], typ = String(r.getHeaders()['Content-Type'] || 'image/webp').split(';')[0];
     return r.getResponseCode() === 200 && /^image\//.test(typ) ? 'data:' + typ + ';base64,' + Utilities.base64Encode(r.getContent()) : '';
   });
+}
+
+// ---- Automatika na pozadí ----
+// Spouštěč v projektu volá každou hodinu naPozadi(), appka při tom otevřená být nemusí. Když spouštěč neběží,
+// zastoupí ho otevřená appka (zastup_). Každá práce má vlastní záznam o posledním úspěchu a chybě, appka podle něj varuje.
+var HODINA = 3600000;
+var PRACE = [ // název, po kolika hodinách, funkce. Funkce vrací počet změn, při výpadku vyhodí chybu.
+  ['srovnani', 0.8, function () { var o = sync_({ od: 1e15 }); if (o.katalog) throw new Error('Zápis do Katalogu: ' + o.katalog); return 0; }],
+  ['zaloha', 20, function () { return ulozZalohu_('denní') ? 1 : 0; }],
+  ['terminy', 20, terminy_],
+  ['serie', 20, noveDily_],
+  ['obalky', 20, ceskeObalky_],
+  ['stitky', 0.8, stitky_],
+  ['vydani', 20, novaVydani_]
+];
+var KONEC = 0; // do kdy má tahle várka skončit
+function dochaziCas_() { return Date.now() > KONEC; }
+
+// Tuhle funkci spouští časový spouštěč. Nepřejmenovávat.
+function naPozadi() {
+  PropertiesService.getScriptProperties().setProperty('pozadi', String(Date.now()));
+  var dlouho = pracuj_(150).dlouho; // 24 × 150 s se vejde do denního limitu Googlu 90 minut
+  // Vyhozenou chybu pošle Google majiteli e-mailem, i když nikdo neotevře appku.
+  if (dlouho.length) throw new Error('Knihovna: už přes 3 dny se nedaří ' + dlouho.join('; '));
+}
+// Voláno z appky. Když spouštěč běží, není co dělat.
+function zastup_() {
+  var naposledy = +PropertiesService.getScriptProperties().getProperty('pozadi') || 0;
+  return { nove: Date.now() - naposledy < 3 * HODINA ? 0 : pracuj_(75).nove, zbyva: 0 };
+}
+function pracuj_(sekund) {
+  var zamek = LockService.getUserLock(), nove = 0, dlouho = [];
+  if (!zamek.tryLock(100)) return { nove: 0, dlouho: [] }; // už běží jinde
+  KONEC = Date.now() + sekund * 1000;
+  hlidejVypadek = true;
+  try {
+    PRACE.forEach(function (p) {
+      var vse = zaznamy_(), z = vse[p[0]] || {}, ted = Date.now();
+      var pauza = z.pokusy ? Math.min(Math.pow(2, z.pokusy - 1), 12) - 0.2 : p[1]; // po chybě za 1, 2, 4, 8 a pak po 12 hodinách
+      if (ted - (z.pokus || 0) < pauza * HODINA || dochaziCas_()) return;
+      z.pokus = ted;
+      try {
+        var n = p[2]();
+        nove += n; z.ok = Date.now(); z.pokusy = 0; delete z.chyba; delete z.chybaOd;
+        if (n) { z.zmen = n; z.zmena = z.ok; }
+      } catch (x) {
+        z.pokusy = (z.pokusy || 0) + 1; z.chybaOd = z.chybaOd || ted;
+        z.chyba = String(x && x.message || x).slice(0, 200);
+        if (ted - z.chybaOd > 72 * HODINA) dlouho.push(p[0] + ' (' + z.chyba + ')');
+      }
+      vse[p[0]] = z;
+      PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse));
+    });
+  } finally { hlidejVypadek = false; zamek.releaseLock(); }
+  return { nove: nove, dlouho: dlouho };
+}
+function zaznamy_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('prace')) || {}; } catch (e) { return {}; } }
+function stavAutomatiky_(ss) {
+  var P = PropertiesService.getScriptProperties();
+  return { pozadi: +P.getProperty('pozadi') || 0, prace: zaznamy_(), zalohy: JSON.parse(P.getProperty('zalohy') || '[]') };
+}
+
+function ctiKnihy_() {
+  var s = listData_(SpreadsheetApp.getActiveSpreadsheet());
+  return (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).filter(function (r) { return r[0]; })
+    .map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; });
+}
+function zive_() { return ctiKnihy_().filter(function (z) { return !z.f.smazano; }); }
+function ulozZmeny_(zmeny) {
+  var ted = Date.now();
+  zmeny.forEach(function (z) { for (var p in z.f) z.f[p] = [z.f[p], ted]; });
+  if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
+  return zmeny.length;
+}
+// Projde položky jednu po druhé. Jedna vadná stránka nic nezdrží, tři výpadky za sebou znamenají, že nejede celý web:
+// co je hotové, se uloží, zbytek počká na další pokus. fn vrací změnu nebo nic, hotovo(položka) ji označí za vyřízenou.
+function poJedne_(polozky, fn, hotovo) {
+  var zmeny = [], vadne = [], chyba = null;
+  for (var i = 0; i < polozky.length && !dochaziCas_(); i++) {
+    try {
+      var stranek = precteno_, z = fn(polozky[i]);
+      if (z) zmeny = zmeny.concat(z);
+      if (precteno_ > stranek) { vadne.forEach(hotovo || function () {}); vadne = []; } // web jede, vadné byly jen ty stránky
+      if (hotovo) hotovo(polozky[i]);
+    } catch (x) { chyba = x; vadne.push(polozky[i]); if (vadne.length === 3) break; }
+  }
+  var n = ulozZmeny_(zmeny);
+  if (chyba && vadne.length) throw chyba;
+  return n;
+}
+var ZMENA_WEBU = 'Databáze knih změnila stránky, appka z nich teď neumí číst.';
+
+// Ohlášeným knihám hlídá datum vydání, když ho nakladatel posune nebo teprve oznámí.
+function terminy_() {
+  var ceka = zive_().filter(function (z) { return z.f.vlast === 'Čeká na vydání' && CESKA.test(z.f.dk || ''); }), precteno = 0;
+  var P = PropertiesService.getScriptProperties(), videno = JSON.parse(P.getProperty('terminy') || '{}'), dal = {};
+  var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'); // kniha bez data dostane jen budoucí, sama se na Koupit nepřepne
+  ceka.forEach(function (z) { if (videno[z.id]) dal[z.id] = videno[z.id]; });
+  var n = poJedne_(ceka, function (z) {
+    var k = rozeberDK_(stranka_(z.f.dk)), minule = dal[z.id];
+    if (k) precteno++;
+    if (!k || !k.datum) return null;
+    dal[z.id] = k.datum;
+    // Datum, které někdo v appce opravil ručně, se přepíše, až když ho web opravdu změní.
+    return k.datum !== z.f.vyjde && ((!z.f.vyjde && k.datum > dnes) || (z.f.vyjde && minule && minule !== k.datum)) ? { id: z.id, f: { vyjde: k.datum } } : null;
+  });
+  P.setProperty('terminy', JSON.stringify(dal));
+  if (ceka.length > 2 && !precteno) throw new Error(ZMENA_WEBU);
+  return n;
+}
+
+// Knihám bez české obálky (nebo úplně bez ní) zkusí najít českou, jinak aspoň anglickou.
+function ceskeObalky_() {
+  var P = PropertiesService.getScriptProperties(), kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dal = {}, autori = {};
+  var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
+  var ceka = zive_().filter(function (z) { if (CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return true; })
+    .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
+  try {
+    return poJedne_(ceka.slice(0, 30), function (z) {
+      var k = ceskaObalka_(z.f, autori), u = k ? k.obalka : z.f.obalka ? '' : anglickaObalka_(z.f.isbn);
+      return u ? { id: z.id, f: k ? { obalka: u, dk: k.dk } : { obalka: u } } : null;
+    }, function (z) { dal[z.id] = dnes; });
+  } finally { P.setProperty('obalkyKdy', JSON.stringify(dal)); }
+}
+
+function stitky_() {
+  var ceka = zive_().filter(function (z) { return z.f.tagy === undefined && CESKA.test(z.f.dk || ''); }).slice(0, 20), precteno = 0;
+  var n = poJedne_(ceka, function (z) {
+    var k = rozeberDK_(stranka_(z.f.dk));
+    if (k) precteno++;
+    return k ? { id: z.id, f: { tagy: k.tagy } } : null;
+  });
+  if (ceka.length > 4 && !precteno) throw new Error(ZMENA_WEBU);
+  return n;
+}
+
+// Novější česká vydání. Knihy se střídají po kouskách podle id, celá knihovna se projde zhruba za měsíc.
+function novaVydani_() {
+  var P = PropertiesService.getScriptProperties(), od = P.getProperty('vydaniOd') || '', kolik = 16;
+  var vse = zive_().filter(function (z) { return /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\//.test(z.f.dk || '') && CESKA.test(z.f.obalka || ''); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+  var ted = vse.filter(function (z) { return z.id > od; }).slice(0, kolik), nove = [], spatne = 0, citelne = 0, zmeny = [];
+  if (ted.length) {
+    UrlFetchApp.fetchAll(ted.map(function (z) { return { url: z.f.dk.replace('/prehled-knihy/', '/dalsi-vydani/'), muteHttpExceptions: true }; })).forEach(function (r, i) {
+      if (vypadek_(r)) { spatne++; return; }
+      var t = r.getResponseCode() === 200 ? r.getContentText('UTF-8') : '';
+      if (/class="format_\w+/.test(t)) citelne++;
+      var u = t && vydaniZeStranky_(t, formaty_(ted[i].f.format || 'Kniha').split(', '), ted[i].f.obalka);
+      if (u) nove.push([ted[i].id, u.replace(/\/([^\/]+)$/, '/bmid_$1'), u]);
+    });
+    // Při výpadku se neposune, stejné knihy přijdou na řadu znovu.
+    if (spatne * 2 >= ted.length) throw new Error('Databáze knih neodpovídá (' + spatne + ' z ' + ted.length + ').');
+    if (ted.length > 7 && !citelne) throw new Error(ZMENA_WEBU);
+    if (nove.length) UrlFetchApp.fetchAll(nove.map(function (n) { return { url: n[1], muteHttpExceptions: true }; })).forEach(function (r, i) {
+      zmeny.push({ id: nove[i][0], f: { obalka: obrazek_(r) ? nove[i][1] : nove[i][2] } });
+    });
+  }
+  ulozZmeny_(zmeny);
+  P.setProperty('vydaniOd', ted.length < kolik ? '' : ted[ted.length - 1].id);
+  return zmeny.length;
+}
+
+// ---- Nové díly sérií ----
+// Díl, který v knihovně chybí, se zařadí na Koupit, ohlášený na Čeká na vydání. Co jste jednou vyřadili, se nevrátí.
+var SOUBORY = /\bbox|komplet|kolekce|souborn|omalov|příručk|průvodce|klasická edice|\d\s*[-–]\s*\d/i;
+function noveDily_() {
+  var P = PropertiesService.getScriptProperties(), od = P.getProperty('serieOd') || '', vse = ctiKnihy_(), serie = {}, kolik = 14, precteno = 0;
+  vse.forEach(function (z) { var k = holy_(z.f.serie); if (k && !z.f.smazano) (serie[k] = serie[k] || []).push(z); });
+  var klice = Object.keys(serie).filter(function (k) { return serie[k].some(function (z) { return CESKA.test(z.f.dk || ''); }); }).sort();
+  var ted = klice.filter(function (k) { return k > od; }).slice(0, kolik), posledni = od;
+  try {
+    var n = poJedne_(ted, function (k) {
+      var r = chybejiciDily_(serie[k], vse);
+      if (r) precteno++;
+      return r;
+    }, function (k) { posledni = k; });
+    if (ted.length > 4 && !precteno) { posledni = od; throw new Error(ZMENA_WEBU); }
+    if (posledni === klice[klice.length - 1] || !ted.length) posledni = '';
+    return n;
+  } finally { P.setProperty('serieOd', posledni); }
+}
+function cisloDK_(u) { return (/-(\d+)$/.exec(u || '') || [])[1]; }
+// Vrátí nové díly k zařazení, nebo null, když se výpis série nepovedlo přečíst.
+function chybejiciDily_(mame, vse) {
+  var rada = '', i;
+  var sOdkazem = mame.filter(function (z) { return CESKA.test(z.f.dk || ''); });
+  for (i = 0; i < sOdkazem.length && i < 3 && !rada; i++) { var k = rozeberDK_(stranka_(sOdkazem[i].f.dk)); rada = k && k.rada; }
+  if (!rada) return null;
+  var dily = [], t, strana = 1;
+  do { t = stranka_(DK + rada + '?lang=cz' + (strana > 1 ? '&page=' + strana : '')); dily = dily.concat(knihyZeStranky_(t)); } while (maDalsi_(t, strana) && ++strana < 7);
+  var klic = holy_(mame[0].f.serie), cisla = {}, dk = {}, nazvy = {};
+  vse.forEach(function (z) { // počítají se i vyřazené knihy, ty se nemají vracet
+    if (cisloDK_(z.f.dk)) dk[cisloDK_(z.f.dk)] = true;
+    if (holy_(z.f.serie) === klic) { if (cislo_(z.f.dil)) cisla[cislo_(z.f.dil)] = true; nazvy[holy_(z.f.nazev)] = true; }
+  });
+  // Výpis musí patřit opravdu k téhle sérii.
+  if (!dily.some(function (d) { return dk[cisloDK_(d.cesta)]; })) return null;
+  var chybi = dily.filter(function (d) {
+    var c = cislo_(d.dil);
+    if (!c || cisla[c] || dk[cisloDK_(d.cesta)] || nazvy[holy_(d.nazev)] || SOUBORY.test(d.nazev)) return false;
+    return (cisla[c] = true); // dvě vydání téhož dílu jen jednou
+  });
+  if (chybi.length > 25) return []; // nekonečné sešitové řady by zaplavily seznam, ty si člověk vybírá v appce sám
+  var stavPro = function (p) { return mame.every(function (z) { return z.f[p] === 'Nebudu'; }) ? 'Nebudu' : 'TBR'; };
+  var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), vzor = mame[0].f, zmeny = [];
+  chybi.forEach(function (d) {
+    var k = rozeberDK_(stranka_(DK + d.cesta));
+    if (!k) return;
+    var sCislem = mame.every(function (z) { return !z.f.dil || z.f.nazev.indexOf(z.f.serie + ' ' + z.f.dil + ':') === 0; });
+    var f = { nazev: sCislem ? vzor.serie + ' ' + d.dil + ': ' + k.nazev : k.nazev, autor: vzor.autor, serie: vzor.serie, dil: d.dil, zanr: vzor.zanr, format: 'Kniha', isbn: k.isbnKnihy, anot: k.anot,
+      dk: k.dk || DK + d.cesta, tagy: k.tagy, vlast: k.datum > dnes ? 'Čeká na vydání' : 'Koupit', kStav: stavPro('kStav'), yStav: stavPro('yStav'), pridano: Date.now(), auto: Date.now() };
+    if (k.obalka) f.obalka = k.obalka;
+    if (k.datum > dnes) f.vyjde = k.datum;
+    zmeny.push({ id: 'd' + cisloDK_(d.cesta), f: f });
+  });
+  return zmeny;
+}
+
+// ---- Zálohy, ze kterých jde obnovit ----
+// Skrytý list, jeden řádek = celá knihovna v daný den, zabalená. Zůstává 7 posledních dní, 4 týdny zpátky a 3 stavy před obnovou.
+var LIST_ZALOHY = 'Zálohy k obnovení', KUS = 45000;
+function ulozZalohu_(duvod) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), P = PropertiesService.getScriptProperties();
+  var zamek = LockService.getScriptLock(), knihy;
+  zamek.waitLock(25000);
+  try { knihy = listData_(ss).getRange(2, 1, Math.max(1, listData_(ss).getLastRow() - 1), 3).getValues().filter(function (r) { return r[0]; }); } finally { zamek.releaseLock(); }
+  if (!knihy.length) throw new Error('Není co zálohovat, list Appka je prázdný.');
+  var o = {}, zivych = 0;
+  knihy.forEach(function (r) { var z = JSON.parse(r[2]); o[r[0]] = z; if (!z.f.smazano) zivych++; });
+  var text = JSON.stringify(o), otisk = otisk_(text), s = ss.getSheetByName(LIST_ZALOHY), seznam = JSON.parse(P.getProperty('zalohy') || '[]');
+  if (!s) {
+    s = ss.insertSheet(LIST_ZALOHY, ss.getNumSheets());
+    s.getRange(1, 1, 1, 5).setValues([['kdy', 'knih', 'otisk', 'důvod', 'data (needitovat, obnovuje se v appce v Nastavení)']]);
+    s.hideSheet(); seznam = [];
+  }
+  var n = s.getLastRow();
+  if (n > 1 && String(s.getRange(n, 3).getValues()[0][0]) === otisk) return false; // od minula se nic nezměnilo
+  var b = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(text)).getBytes()), kdy = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd HH:mm:ss');
+  var radek = ["'" + kdy, zivych, "'" + otisk, duvod];
+  for (var i = 0; i < b.length; i += KUS) radek.push("'" + b.slice(i, i + KUS));
+  s.getRange(n + 1, 1, 1, radek.length).setValues([radek]);
+  if (otisk_(JSON.stringify(nactiZalohu_(ss, kdy))) !== otisk) { s.deleteRow(n + 1); throw new Error('Záloha se po zápisu nedala přečíst zpátky.'); }
+  uklidZalohy_(s);
+  P.setProperty('zalohy', JSON.stringify(s.getRange(2, 1, s.getLastRow() - 1, 4).getValues().map(function (r) { return [String(r[0]), +r[1], r[3] === 'denní' ? 0 : 1]; })));
+  return true;
+}
+function uklidZalohy_(s) {
+  var r = s.getRange(2, 1, s.getLastRow() - 1, 4).getValues(), denni = 0, tydny = {}, pred = 0, pryc = [];
+  for (var i = r.length - 1; i >= 0; i--) {
+    var nech, tyden = Math.floor(new Date(String(r[i][0]).slice(0, 10) + 'T12:00:00Z').getTime() / (7 * 24 * HODINA));
+    if (r[i][3] !== 'denní') nech = ++pred <= 3;
+    else if (++denni <= 7) nech = true;
+    else { nech = !tydny[tyden] && Object.keys(tydny).length < 4; if (nech) tydny[tyden] = true; }
+    if (!nech) pryc.push(i + 2);
+  }
+  pryc.forEach(function (x) { s.deleteRow(x); }); // jde odspodu
+}
+// Bez data vrátí nejnovější.
+function nactiZalohu_(ss, kdy) {
+  var s = ss.getSheetByName(LIST_ZALOHY);
+  if (!s || s.getLastRow() < 2) return null;
+  var h = s.getRange(2, 1, s.getLastRow() - 1, Math.max(5, s.getLastColumn())).getValues();
+  for (var i = h.length - 1; i >= 0; i--) if (!kdy || String(h[i][0]) === kdy)
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(h[i].slice(4).join('')), 'application/x-gzip')).getDataAsString('UTF-8'));
+  return null;
+}
+// Vrátí knihy do podoby ze zálohy. Knihy přidané později zůstanou. Napřed uloží dnešní stav, takže i obnova jde vrátit.
+var NEVRACET = ['kat', 'dk', 'tagy', 'obalka', 'auto', 'pridano', 'vyjde']; // co si automatika drží sama
+function obnov_(kdy, jenZkus) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), z = nactiZalohu_(ss, kdy), zmeny = [], zustane = 0;
+  if (!kdy || !z) throw new Error('Tahle záloha už není.');
+  ctiKnihy_().forEach(function (b) {
+    if (!z[b.id]) { if (!b.f.smazano) zustane++; return; }
+    var stare = z[b.id].f, f = {}, p, je = false;
+    for (p in stare) if (NEVRACET.indexOf(p) < 0 || b.f[p] === undefined) if (stare[p] !== b.f[p]) { f[p] = stare[p]; je = true; }
+    for (p in b.f) if (stare[p] === undefined && NEVRACET.indexOf(p) < 0 && b.f[p] !== '' && b.f[p] !== false) { f[p] = p === 'smazano' ? false : ''; je = true; }
+    delete z[b.id];
+    if (je) zmeny.push({ id: b.id, f: f });
+  });
+  for (var id in z) zmeny.push({ id: id, f: z[id].f }); // z listu Appka úplně zmizela
+  if (!jenZkus && zmeny.length) { ulozZalohu_('před obnovou'); ulozZmeny_(zmeny); }
+  return { knih: zmeny.length, zustane: zustane };
 }

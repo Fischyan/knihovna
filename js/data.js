@@ -7,7 +7,7 @@ export const knihy = new Map(); // id → { id, f, t }
 const fronta = new Map();       // id → { pole: [hodnota, čas] } čekající na odeslání
 const obalky = new Map();       // id → { url, src }
 const posluchaci = new Set();
-export const stav = { sync: 'klid', chyba: '', cekaDoplnit: false };
+export const stav = { sync: 'klid', chyba: '', cekaDoplnit: false, automatika: JSON.parse(localStorage.automatika || 'null') };
 
 export const priZmene = (f) => posluchaci.add(f);
 let ohlaseno = 0;
@@ -41,13 +41,15 @@ export async function otevri() {
   navigator.storage?.persist?.();
 }
 
+// Stav Nevydáno se zrušil (25. 12. 2026), ve starších datech znamená totéž co Čeká na vydání.
+const bezNevydano = (f) => (f.vlast === 'Nevydáno' ? { ...f, vlast: 'Čeká na vydání' } : f);
 // Ploché objekty pro obrazovky, bez smazaných.
 let plocheCache = null;
 export function seznam() {
-  if (!plocheCache) plocheCache = [...knihy.values()].filter((z) => !z.f.smazano).map((z) => ({ ...z.f, id: z.id }));
+  if (!plocheCache) plocheCache = [...knihy.values()].filter((z) => !z.f.smazano).map((z) => ({ ...bezNevydano(z.f), id: z.id }));
   return plocheCache;
 }
-export const kniha = (id) => { const z = knihy.get(id); return z && !z.f.smazano ? { ...z.f, id } : null; };
+export const kniha = (id) => { const z = knihy.get(id); return z && !z.f.smazano ? { ...bezNevydano(z.f), id } : null; };
 export function obalka(id) {
   const f = knihy.get(id)?.f;
   if (!f) return '';
@@ -88,7 +90,9 @@ export async function volej(akce, data = {}, limit = 45000) {
     headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // bez předběžného dotazu, ten Apps Script neumí
     body: JSON.stringify({ akce, klic: spojeni.klic, ...data }),
   });
-  const o = await r.json();
+  let o;
+  // Místo odpovědi stránka od Googlu: přihlášení, vyčerpaný limit nebo odvolaný souhlas.
+  try { o = await r.json(); } catch { throw new Error('Google teď appku nepustil k tabulce.'); }
   if (o.chyba) throw new Error(o.chyba);
   return o;
 }
@@ -129,7 +133,8 @@ async function srovnejTed() {
     stav.sync = 'hotovo'; stav.chyba = '';
     if (fronta.size) srovnejBrzy(300);
     stav.katalog = o.katalog || '';
-    dotahniObalky().then(dohledejObalky).then(doplnStitky);
+    if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
+    dotahniObalky().then(zastupAutomatiku).then(doplnStitky);
   } catch (e) {
     stav.sync = navigator.onLine ? 'chyba' : 'offline';
     stav.chyba = e.message;
@@ -164,17 +169,16 @@ export async function dotahniObalky() {
   tahaji = false;
 }
 
-// Jednou denně: knihám bez české obálky zkusí skript najít českou, a když není, aspoň anglickou.
-async function dohledejObalky() {
-  const dnes = new Date().toDateString();
-  if (localStorage.dohledano === dnes || !spojeni.je || !navigator.onLine) return;
-  localStorage.dohledano = dnes;
-  try {
-    let o, nove = 0;
-    for (let i = 0; i < 3; i++) { o = await volej('dohledej', {}, 120000); nove += o.nove; if (!o.zbyva) break; }
-    if (nove) srovnejBrzy(0);
-  } catch { /* zkusí se zítra */ }
+// Automatiku spouští Google každou hodinu sám. Když se dlouho neozval, zastoupí ho otevřená appka.
+const HODINA = 36e5;
+async function zastupAutomatiku() {
+  const a = stav.automatika;
+  // Starší skript o automatice nic neví, tam stačí jednou denně.
+  if (!navigator.onLine || Date.now() - (a?.pozadi || 0) < 3 * HODINA || Date.now() - (+localStorage.zastup || 0) < (a ? 0.8 : 20) * HODINA) return;
+  localStorage.zastup = Date.now();
+  try { if ((await volej('dohledej', {}, 150000)).nove) srovnejBrzy(0); } catch { /* chybu si pamatuje skript, zkusí se zase za hodinu */ }
 }
+export const obnov = (kdy, opravdu) => volej('obnov', { kdy, opravdu }, 150000);
 
 // Knihám bez štítků je appka na pozadí dohledá a uloží najednou po dvanácti, ať se nesrovnává po každé knize.
 let stitkuje = false;
