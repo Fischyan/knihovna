@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f0d0e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://www.databazeknih.cz; media-src 'self' blob:; connect-src 'self' data: https://script.google.com https://script.googleusercontent.com https://openlibrary.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Knihovna</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="ikona.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="ikona-192.png">
+<link rel="preload" href="fonty/bebas.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="list" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Knihovna potřebuje JavaScript.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as J from '../js/jadro.js';
+
+test('ISBN: 13, 10, pomlčky a chybná číslice', () => {
+  assert.equal(J.normIsbn('978-80-7449-874-9'), '9788074498749');
+  assert.equal(J.normIsbn('0-306-40615-2'), '9780306406157');
+  assert.equal(J.normIsbn('9788074498748'), '');
+  assert.equal(J.jeKnizniKod('4006381333931'), false);
+});
+test('slučování: dva telefony změní různá pole téže knihy a nic se neztratí', () => {
+  const z = { id: 'a', f: { kStav: 'TBR', yStav: 'TBR' }, t: { kStav: 1, yStav: 1 } };
+  J.sluc(z, { kStav: ['Přečteno', 5] });
+  J.sluc(z, { yStav: ['Rozečteno', 4] });
+  assert.deepEqual(z.f, { kStav: 'Přečteno', yStav: 'Rozečteno' });
+  assert.equal(J.sluc(z, { kStav: ['TBR', 3] }).zmena, false);
+  assert.equal(z.f.kStav, 'Přečteno');
+});
+test('série: řazení podle čísla a další díl', () => {
+  const k = (dil, yStav, vlast = 'Koupeno') => ({ autor: 'A', nazev: 'X' + dil, serie: 'Duna ', dil, yStav, vlast });
+  const s = J.serie([k('10.1', 'TBR'), k('2', 'TBR'), k('1', 'Přečteno'), k('3', 'TBR', 'Koupit')]).get('duna');
+  assert.deepEqual(s.dily.map((b) => b.dil), ['1', '2', '3', '10.1']);
+  assert.equal(J.dalsiDil(s, 'y').dil, '2');
+  assert.equal(s.doma, 3);
+});
+test('hledání bez diakritiky a podle ISBN', () => {
+  const b = { nazev: 'Říše upíra', autor: 'Jay Kristoff', isbn: '978-80-7498-960-5' };
+  assert.ok(J.shoda(b, 'rise upi') > 0);
+  assert.ok(J.shoda(b, '9788074989605') > 0);
+  assert.equal(J.shoda(b, 'duna'), 0);
+});
+test('podobná kniha: přechýlený autor, předpona série, jiný díl', () => {
+  const kn = [
+    { nazev: 'VA Mrazivý polibek', autor: 'Richelle Mead', serie: 'Vampýrská akademie', dil: '2' },
+    { nazev: 'Berserk', autor: 'Kentaro Miura', serie: 'Berserk', dil: '3' },
+    { nazev: 'Berserk', autor: 'Kentaro Miura', serie: 'Berserk', dil: '4' },
+    { nazev: 'Kletba krve a kamene', autor: 'K. A. Tuckerová', serie: 'Osud a plamen', dil: '2' },
+  ];
+  assert.equal(J.podobna(kn, { nazev: 'Mrazivý polibek', autor: 'Richelle Mead' }), kn[0]);
+  assert.equal(J.podobna(kn, { nazev: 'Berserk 4', autor: 'Kentaró Miura', serie: 'Berserk', dil: '4' }), kn[2]);
+  assert.equal(J.podobna(kn, { nazev: 'Kletba krve a kamene', autor: 'K. A. Tucker' }), kn[3]);
+  assert.equal(J.podobna(kn, { nazev: 'Berserk 9', autor: 'Kentaró Miura', serie: 'Berserk', dil: '9' }), null);
+});

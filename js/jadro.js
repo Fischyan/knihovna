@@ -1,0 +1,155 @@
+// Čistá logika bez prohlížeče: tvar záznamu, slučování změn, ISBN, řazení, série.
+
+export const LIDE = {
+  k: { jmeno: 'Kamča', cetl: 'přečetla', stav: 'kStav', datum: 'kDatum' },
+  y: { jmeno: 'Yan', cetl: 'přečetl', stav: 'yStav', datum: 'yDatum' },
+};
+export const druhy = (p) => (p === 'k' ? 'y' : 'k');
+
+export const STAVY = ['TBR', 'Rozečteno', 'Přečteno', 'Odloženo', 'Nebudu'];
+export const VLASTNICTVI = ['Koupeno', 'Koupit', 'Čeká na dodání', 'Půjčeno', 'Dostal', 'Nevydáno'];
+export const ZANRY = ['Romantasy', 'Fantasy', 'Dark romance', 'Romance', 'Manga', 'Komixy', 'Thriller', 'Sci-fi', 'Horor', 'Román', 'Gamebook', 'Ostatní'];
+export const FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
+
+const DOMA = new Set(['Koupeno', 'Dostal']);
+export const jeDoma = (b) => DOMA.has(b.vlast);
+
+export const bezDiakritiky = (s) =>
+  String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+export const klicSerie = bezDiakritiky;
+
+export const cisloDilu = (d) => {
+  const n = parseFloat(String(d ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+};
+
+// ---- ISBN ----
+export function platnyEan13(s) {
+  if (!/^\d{13}$/.test(s)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += +s[i] * (i % 2 ? 3 : 1);
+  return (10 - (sum % 10)) % 10 === +s[12];
+}
+export function normIsbn(vstup) {
+  const s = String(vstup ?? '').toUpperCase().replace(/[^0-9X]/g, '');
+  if (s.length === 13) return platnyEan13(s) ? s : '';
+  if (s.length === 10) {
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+      const v = s[i] === 'X' ? (i === 9 ? 10 : NaN) : +s[i];
+      sum += v * (10 - i);
+    }
+    if (!(sum % 11 === 0)) return '';
+    const z = '978' + s.slice(0, 9);
+    let t = 0;
+    for (let i = 0; i < 12; i++) t += +z[i] * (i % 2 ? 3 : 1);
+    return z + ((10 - (t % 10)) % 10);
+  }
+  return '';
+}
+export const jeKnizniKod = (s) => /^97[89]/.test(s) && platnyEan13(s);
+
+// ---- Slučování ----
+// Záznam: { id, f: {pole: hodnota}, t: {pole: čas změny} }. Vyhrává novější změna každého pole zvlášť.
+export function sluc(zaznam, zmeny) {
+  const z = zaznam || { id: null, f: {}, t: {} };
+  let zmena = false;
+  for (const [pole, [hodnota, cas]] of Object.entries(zmeny)) {
+    if (z.t[pole] === undefined || cas > z.t[pole]) {
+      z.f[pole] = hodnota;
+      z.t[pole] = cas;
+      zmena = true;
+    }
+  }
+  return { zaznam: z, zmena };
+}
+export const jakoZmeny = (z) => Object.fromEntries(Object.keys(z.f).map((p) => [p, [z.f[p], z.t[p] ?? 0]]));
+
+export function noveId() {
+  const a = crypto.getRandomValues(new Uint8Array(9));
+  return 'n' + btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+// ---- Datum ----
+export function rokZ(d) {
+  const m = /(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{2,4})/.exec(d || '');
+  if (!m) return null;
+  return m[3].length === 2 ? 2000 + +m[3] : +m[3];
+}
+export const dnes = (d = new Date()) =>
+  `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+
+export const kc = (c) => {
+  const n = parseInt(String(c ?? '').replace(/\s/g, ''), 10);
+  return Number.isFinite(n) ? n : null;
+};
+
+// ---- Série ----
+export function serie(knihy) {
+  const m = new Map();
+  for (const b of knihy) {
+    if (!b.serie) continue;
+    const k = klicSerie(b.serie);
+    if (!m.has(k)) m.set(k, { klic: k, nazev: b.serie, dily: [] });
+    m.get(k).dily.push(b);
+  }
+  for (const s of m.values()) {
+    s.dily.sort((a, b) => (cisloDilu(a.dil) ?? 999) - (cisloDilu(b.dil) ?? 999) || a.nazev.localeCompare(b.nazev, 'cs'));
+    s.doma = s.dily.filter((b) => jeDoma(b) || b.vlast === 'Půjčeno').length;
+    s.vyslo = s.dily.filter((b) => b.vlast !== 'Nevydáno').length;
+    s.autor = s.dily[0].autor;
+    s.zanr = s.dily[0].zanr;
+  }
+  return m;
+}
+
+// První nepřečtený díl po posledním přečteném. Vrací jen vydané díly, které člověk číst chce.
+export function dalsiDil(s, p) {
+  const pole = LIDE[p].stav;
+  let posledni = -1;
+  s.dily.forEach((b, i) => { if (b[pole] === 'Přečteno') posledni = i; });
+  if (posledni < 0) return null;
+  return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && b.vlast !== 'Nevydáno') || null;
+}
+
+// ---- Hledání ----
+export function shoda(b, dotaz) {
+  const q = bezDiakritiky(dotaz);
+  if (!q) return 1;
+  const isbn = String(dotaz).replace(/[^0-9]/g, '');
+  if (isbn.length >= 6 && normCislice(b.isbn).includes(isbn)) return 100;
+  const nazev = bezDiakritiky(b.nazev), autor = bezDiakritiky(b.autor), rada = bezDiakritiky(b.serie);
+  const vse = `${nazev} ${autor} ${rada} ${bezDiakritiky(b.dil)} ${bezDiakritiky(b.zanr)}`;
+  if (!q.split(' ').every((w) => vse.includes(w))) return 0;
+  if (nazev.startsWith(q)) return 50;
+  if (nazev.includes(q)) return 40;
+  if (rada.includes(q)) return 30;
+  if (autor.includes(q)) return 20;
+  return 10;
+}
+const normCislice = (s) => String(s ?? '').replace(/[^0-9X]/gi, '');
+
+// Najde v knihovně knihu, která nejspíš odpovídá dohledaným údajům, ale ještě nemá čárový kód.
+export function podobna(knihy, u) {
+  const n = bezDiakritiky(u.nazev), prijm = kmeny(u.autor), dil = cisloDilu(u.dil);
+  if (!n) return null;
+  let nej = null, skore = 0;
+  for (const b of knihy) {
+    if (b.isbn && u.isbn && normIsbn(b.isbn) !== normIsbn(u.isbn)) continue;
+    const bn = bezDiakritiky(b.nazev), bd = cisloDilu(b.dil);
+    const stejnyAutor = !prijm.length || !b.autor || kmeny(b.autor).some((k) => prijm.includes(k));
+    if (!stejnyAutor) continue;
+    if (dil !== null && bd !== null && dil !== bd && u.serie) continue;
+    let s = 0;
+    if (bn === n) s = 10;
+    else if (dil !== null && bd === dil && klicSerie(b.serie) && (klicSerie(b.serie) === klicSerie(u.serie) || n.startsWith(klicSerie(b.serie)))) s = 9;
+    else if (bn.length > 4 && n.length > 4 && cislaSedi(bn, n) && (bn.endsWith(' ' + n) || n.endsWith(' ' + bn) || bn.startsWith(n + ' ') || n.startsWith(bn + ' '))) s = 6;
+    if (s && dil !== null && bd === dil) s += 1;
+    if (s > skore) { skore = s; nej = b; }
+  }
+  return nej;
+}
+const cislaSedi = (a, b) => (a.match(/\d+/g) || []).join() === (b.match(/\d+/g) || []).join();
+// „Tuckerová“ a „Tucker“ mají dát stejný kmen.
+export const kmeny = (autor) => bezDiakritiky(autor).split(' ').filter((w) => w.length > 2).map((w) => w.replace(/ova$/, '').slice(0, 6));

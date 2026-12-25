@@ -1,0 +1,12 @@
+# Knihovna
+
+Domácí knihovna do telefonu i počítače: hledání, série, stavy čtení pro dva lidi, nákupní seznam a sken čárového kódu. Funguje i bez signálu.
+
+V tomhle repozitáři je jen prázdná appka. **Žádné knihy, ceny ani stavy čtení tu nejsou.** Ty drží Google tabulka majitele a appka je načte až po otevření soukromého odkazu.
+
+- `index.html`, `app.css`, `js/`: appka bez sestavování, nasazuje ji GitHub Pages z větve `main`
+- `sw.js`: ukládá appku do zařízení; při každé změně souborů zvedni `VERZE`
+- `skript/Kod.gs`: Apps Script k tabulce (úložiště, záloha, dohledání podle ISBN)
+- `vendor/`: čtečka kódů [zbar-wasm](https://github.com/undecaf/zbar-wasm) (LGPL 2.1), použije se tam, kde ji nemá prohlížeč
+
+Zkoušky: `npm test`
