@@ -10,7 +10,8 @@ var LIST_DATA = 'Appka', LIST_ZALOHA = 'Záloha appky', LIST_KATALOG = 'Katalog'
 var SLOUPCE = [
   ['Autor', 'autor'], ['Název', 'nazev'], ['Série', 'serie'], ['Díl', 'dil'], ['Žánr', 'zanr'], ['Formát', 'format'],
   ['Vlastnictví', 'vlast'], ['Cena', 'cena'], ['Kamča stav', 'kStav'], ['Kamča datum', 'kDatum'], ['Yan stav', 'yStav'],
-  ['Yan datum', 'yDatum'], ['Poznámka', 'pozn'], ['Anotace', 'anot'], ['ISBN', 'isbn']
+  ['Yan datum', 'yDatum'], ['Poznámka', 'pozn'], ['Anotace', 'anot'], ['ISBN', 'isbn'],
+  ['Zapůjčeno', 'zapujc'], ['Zapůjčeno komu', 'komu'], ['Kamča poznámka', 'kPozn'], ['Yan poznámka', 'yPozn']
 ];
 
 // ---- Nabídka v tabulce ----
@@ -147,8 +148,8 @@ function hodnota_(p, h) {
   if (p === 'cena') return h.replace(/[^\d]/g, '');
   if (p === 'format') return formaty_(h);
   if (p === 'vlast' && h === 'Na cestě') return 'Čeká na dodání'; // tak se to jmenuje v nabídce Katalogu
-  var d = /Datum$/.test(p) && /^(\d{1,2})\. ?(\d{1,2})\. ?(\d{4})$/.exec(h);
-  return d ? ('0' + d[1]).slice(-2) + '.' + ('0' + d[2]).slice(-2) + '.' + d[3] : h;
+  var d = /Datum$/.test(p) && /^(\d{1,2})\. ?(\d{1,2})\. ?(\d{4}|\d{2})$/.exec(h);
+  return d ? ('0' + d[1]).slice(-2) + '.' + ('0' + d[2]).slice(-2) + '.' + (d[3].length === 2 ? '20' : '') + d[3] : h;
 }
 // Kniha může být doma ve víc formátech najednou, třeba „Kniha, Audiokniha“. Pořadí je vždy stejné, spoléhají na něj i součty v Dashboardu.
 var FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
@@ -163,7 +164,7 @@ function zRadku_(r, sl) {
   return f;
 }
 var VYCHOZI = { vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR', format: 'Kniha', zanr: 'Ostatní' };
-var NEROZHODNE = { vlast: ['Koupit', 'Nevydáno'], kStav: ['TBR'], yStav: ['TBR'] };
+var NEROZHODNE = { vlast: ['Koupit', 'Čeká na vydání', 'Nevydáno'], kStav: ['TBR'], yStav: ['TBR'] };
 
 function prevezmiKatalog_(ss, stav, poprve) {
   var s = ss.getSheetByName(LIST_KATALOG);
@@ -366,7 +367,7 @@ function doplnZacatek_(stav, zabalene) {
     // Kdo sérii nečte, nečte ani nové díly. Ostatní je mají k přečtení.
     var stavPro = function (p) { return s.every(function (b) { return b[p] === 'Nebudu'; }) ? 'Nebudu' : 'TBR'; };
     f.autor = s[0].autor; f.zanr = s[0].zanr; f.format = 'Kniha'; f.serie = s[0].serie;
-    f.vlast = f.vyjde ? 'Nevydáno' : 'Koupit'; f.kStav = stavPro('kStav'); f.yStav = stavPro('yStav');
+    f.vlast = f.vyjde ? 'Čeká na vydání' : 'Koupit'; f.kStav = stavPro('kStav'); f.yStav = stavPro('yStav');
     sluc_(stav, n[0], f, ted);
   });
 }
@@ -375,7 +376,7 @@ function vysloUz_(stav) {
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
   for (var id in stav.knihy) {
     var f = stav.knihy[id].f;
-    if (f.vlast === 'Nevydáno' && f.vyjde && f.vyjde <= dnes) sluc_(stav, id, { vlast: 'Koupit' }, Date.now());
+    if ((f.vlast === 'Čeká na vydání' || f.vlast === 'Nevydáno') && f.vyjde && f.vyjde <= dnes) sluc_(stav, id, { vlast: 'Koupit' }, Date.now());
   }
 }
 

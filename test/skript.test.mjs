@@ -187,3 +187,21 @@ test('obálka přejde na nejnovější české vydání stejného formátu, ISBN
   assert.equal(f().f.obalka, 'https://www.databazeknih.cz/img/books/1_/22/bmid_x.webp'); assert.equal(f().f.isbn, k.f.isbn);
   assert.equal(s.post({ akce: 'dohledej', klic }).nove, 0);
 });
+
+test('zapůjčení, vlastní poznámky a dvoumístný rok data dojdou do Katalogu, staré sloupce fungují dál', () => {
+  const s = start(), o = s.sync(), kn = o.knihy.find((x) => x.f.nazev === 'Druhá kniha').id, K = s.sheets.Katalog.h;
+  K[0].push('Zapůjčeno', 'Zapůjčeno komu', 'Kamča poznámka', 'Yan poznámka');
+  s.sync(0, [{ id: kn, f: { zapujc: ['Ano', T()], komu: ['mamka', T()], yPozn: ['dobrá\ndruhý řádek', T()], kPoznSerie: ['k sérii', T()], kStav: ['Přečteno', T()], kDatum: ['20.11.26', T()] } }]);
+  const r = K.find((x) => x[1] === 'Druhá kniha'), sl = (n) => r[K[0].indexOf(n)];
+  assert.deepEqual([sl('Zapůjčeno'), sl('Zapůjčeno komu'), sl('Yan poznámka'), sl('Kamča stav')], ['Ano', 'mamka', 'dobrá druhý řádek', 'Přečteno']);
+  assert.ok(sl('Kamča datum'));
+  const f = s.sync().knihy.find((x) => x.id === kn).f;
+  assert.deepEqual([f.yPozn, f.kPoznSerie], ['dobrá\ndruhý řádek', 'k sérii']);
+});
+
+test('čekající kniha se v den vydání přesune na Koupit, Nevydáno bez data zůstane', () => {
+  const s = start();
+  s.sync(0, [['n1', 'Čeká na vydání', '2020-01-01'], ['n2', 'Čeká na vydání', '2999-01-01'], ['n3', 'Nevydáno', '']].map(([id, vlast, vyjde]) => ({ id, f: { nazev: [id, 1], autor: ['A', 1], vlast: [vlast, 1], vyjde: [vyjde, 1] } })));
+  const o = Object.fromEntries(s.sync().knihy.map((k) => [k.id, k.f.vlast]));
+  assert.deepEqual([o.n1, o.n2, o.n3], ['Koupit', 'Čeká na vydání', 'Nevydáno']);
+});

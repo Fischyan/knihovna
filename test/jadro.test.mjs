@@ -57,3 +57,8 @@ test('jiné ISBN: díly se stejným názvem se nezamění', () => {
   assert.equal(J.podobna(kn, { ...u, dil: '2' }), kn[1]);
   assert.equal(J.podobna(kn, { ...u, dil: '3' }), null);
 });
+
+test('datum mezi polem v prohlížeči a tabulkou', () => {
+  assert.deepEqual(['5.7.2025', '20.11.26', '', 'říjen'].map(J.naIso), ['2025-07-05', '2026-11-20', '', '']);
+  assert.deepEqual(['2025-07-05', '0002-07-05', ''].map(J.zIso), ['05.07.2025', '', '']);
+});

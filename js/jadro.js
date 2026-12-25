@@ -1,13 +1,15 @@
 // Čistá logika bez prohlížeče: tvar záznamu, slučování změn, ISBN, řazení, série.
 
 export const LIDE = {
-  k: { jmeno: 'Kamča', cetl: 'přečetla', stav: 'kStav', datum: 'kDatum' },
-  y: { jmeno: 'Yan', cetl: 'přečetl', stav: 'yStav', datum: 'yDatum' },
+  k: { jmeno: 'Kamča', cetl: 'přečetla', stav: 'kStav', datum: 'kDatum', pozn: 'kPozn', poznSerie: 'kPoznSerie' },
+  y: { jmeno: 'Yan', cetl: 'přečetl', stav: 'yStav', datum: 'yDatum', pozn: 'yPozn', poznSerie: 'yPoznSerie' },
 };
 export const druhy = (p) => (p === 'k' ? 'y' : 'k');
 
 export const STAVY = ['TBR', 'Rozečteno', 'Přečteno', 'Odloženo', 'Nebudu'];
-export const VLASTNICTVI = ['Koupeno', 'Koupit', 'Čeká na dodání', 'Půjčeno', 'Dostal', 'Nevydáno'];
+// „Čeká na vydání“ má ohlášené české vydání, „Nevydáno“ česky zatím ohlášené není.
+export const VLASTNICTVI = ['Koupit', 'Koupeno', 'Čeká na vydání', 'Nevydáno'];
+export const nevyslo = (b) => b.vlast === 'Čeká na vydání' || b.vlast === 'Nevydáno';
 export const ZANRY = ['Romantasy', 'Fantasy', 'Dark romance', 'Romance', 'Manga', 'Komixy', 'Thriller', 'Sci-fi', 'Horor', 'Román', 'Gamebook', 'Ostatní'];
 export const FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
 
@@ -17,6 +19,8 @@ export const formaty = (b) => (b.format ? b.format.split(', ') : ['Kniha']);
 
 const DOMA = new Set(['Koupeno', 'Dostal']);
 export const jeDoma = (b) => DOMA.has(b.vlast);
+// Naše kniha, kterou má teď někdo jiný.
+export const zapujcena = (b) => !!b.zapujc && jeDoma(b);
 
 export const bezDiakritiky = (s) =>
   String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -84,6 +88,13 @@ export function rokZ(d) {
 export const dnes = (d = new Date()) =>
   `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
 
+// Pole pro datum v prohlížeči používá 2026-12-25, v tabulce i v appce je 25.12.2026.
+export function naIso(d) {
+  const m = /^\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4}|\d{2})\s*$/.exec(d || '');
+  return m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+}
+export const zIso = (d) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(d || ''); return m && +m[1] >= 1900 ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
+
 export const kc = (c) => {
   const n = parseInt(String(c ?? '').replace(/\s/g, ''), 10);
   return Number.isFinite(n) ? n : null;
@@ -101,7 +112,7 @@ export function serie(knihy) {
   for (const s of m.values()) {
     s.dily.sort((a, b) => (cisloDilu(a.dil) ?? 999) - (cisloDilu(b.dil) ?? 999) || a.nazev.localeCompare(b.nazev, 'cs'));
     s.doma = s.dily.filter((b) => jeDoma(b) || b.vlast === 'Půjčeno').length;
-    s.vyslo = s.dily.filter((b) => b.vlast !== 'Nevydáno').length;
+    s.vyslo = s.dily.filter((b) => !nevyslo(b)).length;
     s.autor = s.dily[0].autor;
     s.zanr = s.dily[0].zanr;
   }
@@ -114,7 +125,7 @@ export function dalsiDil(s, p) {
   let posledni = -1;
   s.dily.forEach((b, i) => { if (b[pole] === 'Přečteno') posledni = i; });
   if (posledni < 0) return null;
-  return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && b.vlast !== 'Nevydáno') || null;
+  return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && !nevyslo(b)) || null;
 }
 
 // ---- Abeceda ----
