@@ -197,22 +197,3 @@ async function doplnStitky() {
   }
   stitkuje = false;
 }
-
-// ---- Záloha do souboru ----
-export const vyvoz = () => ({ knihovna: 1, vytvoreno: new Date().toISOString(), knihy: [...knihy.values()] });
-export async function nacti(o) {
-  if (o?.knihovna !== 1 || !Array.isArray(o.knihy)) throw new Error('Tohle není záloha knihovny.');
-  const nove = [];
-  for (const z of o.knihy) {
-    if (typeof z.id !== 'string' || typeof z.f !== 'object') continue;
-    const zmeny = Object.fromEntries(Object.keys(z.f).map((p) => [p, [z.f[p], z.t?.[p] ?? 0]]));
-    const v = sluc(knihy.get(z.id) || { id: z.id, f: {}, t: {} }, zmeny);
-    if (!v.zmena) continue;
-    knihy.set(z.id, v.zaznam); fronta.set(z.id, { ...zmeny, ...(fronta.get(z.id) || {}) });
-    nove.push(z.id);
-  }
-  plocheCache = null;
-  await tx(['knihy', 'fronta'], (k, f) => nove.forEach((id) => { k.put(knihy.get(id)); f.put({ id, zmeny: fronta.get(id) }); }));
-  ohlas(); srovnejBrzy();
-  return nove.length;
-}

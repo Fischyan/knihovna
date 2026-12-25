@@ -112,7 +112,7 @@ const JEN_PC = [['prehled', 'Přehled', 'graf']];
 function ram(cesta, obsah, trida = '') {
   const odkaz = ([k, t, i], ikona) => `<a href="#/${k}" class="${k}" ${k === cesta ? 'aria-current="page"' : ''}>${ikona ? I[i] : ''}<span>${t}</span></a>`;
   return `<header class="vrch"><a class="znak" href="#/domu">Knihovna</a><nav>${[...MENU, ...JEN_PC].map((m) => odkaz(m)).join('')}</nav>
-    <div class="vpravo"><button class="ikona" data-akce="lupa" aria-label="Hledat">${I.lupa}</button><a class="ikona" href="#/prehled" aria-label="Přehled a počty">${I.graf}</a><a class="ikona" href="#/nastaveni" aria-label="Propojená zařízení a nastavení"><span class="tecka ${D.stav.sync}"></span></a>
+    <div class="vpravo"><a class="ikona" href="#/prehled" aria-label="Přehled a počty">${I.graf}</a><a class="ikona" href="#/nastaveni" aria-label="Propojená zařízení a nastavení"><span class="tecka ${D.stav.sync}"></span></a>
     <button data-akce="kdo:" aria-label="Přepnout čtenáře"><span class="ava ${ja()}" style="--v:34px">${LIDE[ja()].jmeno[0]}</span></button></div></header>
     <main class="${trida}">${obsah}</main><nav class="spod">${MENU.map((m) => odkaz(m, true)).join('')}</nav>`;
 }
@@ -300,7 +300,7 @@ function nastaveni() {
       ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="qr">${qr ? 'Schovat kód' : 'Propojit další telefon'}</button></div>${qr ? `<div class="qr">${qr}</div><p>Vyfoť kód fotoaparátem v druhém telefonu a otevři odkaz. Stačí jednou. Kód nikomu jinému neukazuj, otevírá celou knihovnu.</p><button class="tlac" data-akce="sdilet">Radši poslat odkaz</button>` : ''}`
     : '<form class="form" style="padding:0" data-form="spojit"><label>Odkaz ke knihovně<input name="odkaz" autocomplete="off" placeholder="https://…#klic=…"></label><button class="tlac bila">Propojit</button></form>'}</section>
     ${instalace ? '<section><h2>Ikona na ploše</h2><p>Knihovna se pak otevírá jako běžná aplikace.</p><button class="tlac cerv" data-akce="instalovat">Přidat na plochu</button></section>' : ''}
-    <section><h2>Záloha do souboru</h2><p>Kromě ní se všechno samo zapisuje do tabulky knížky, na listy Katalog a Záloha appky.${D.stav.katalog ? ` Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}` : ''}</p><div class="dvoj"><button class="tlac" data-akce="vyvoz">Uložit zálohu</button><label class="tlac">Načíst zálohu<input type="file" accept=".json,application/json" data-soubor="nacti" hidden></label></div></section>
+    ${D.stav.katalog ? `<section><p>Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}</p></section>` : ''}
     <section><p>Obálky a popisy: <a href="https://www.databazeknih.cz" target="_blank" rel="noopener">Databáze knih</a> a <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</p></section></div>`);
 }
 
@@ -641,7 +641,6 @@ const AKCE = {
     for (const [id] of co2) await D.uprav(id, z);
     toast(`${s.nazev}: ${dilu(co2.length)}, ${text}`, async () => { for (const [id, puv] of co2) await D.uprav(id, puv); });
   },
-  lupa() { jdi('#/hledat'); setTimeout(() => $('#q')?.focus(), 60); },
   podseznam(k) { if (!rozbalene.delete(k)) rozbalene.add(k); kresliVse(); },
   pohled(v) { localStorage.pohled = v; kresliVse(); },
   zrusit() { Object.assign(filtr, PRAZDNY); kresliVse(); },
@@ -686,11 +685,6 @@ const AKCE = {
     else { await navigator.clipboard.writeText(url); toast('Odkaz je zkopírovaný'); }
   },
   async instalovat() { await instalace?.prompt(); instalace = null; kresliVse(); },
-  vyvoz() {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(D.vyvoz())], { type: 'application/json' }));
-    a.download = `knihovna-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-  },
   dohledat(isbn) { sken = { rezim: 'hledam', isbn }; jdi('#/sken'); naKod(isbn); },
   svetlo() { sviti = !sviti; svetlo?.(sviti); },
   'sken-dal'() { navrh = null; sken = { rezim: 'kamera' }; kresliSken(); },
@@ -741,11 +735,10 @@ document.addEventListener('change', async (ev) => {
   if (t.dataset.pole) ulozPole(t, 250);
   if (t.dataset.zapujc) { const id = t.dataset.zapujc; await zmen(id, t.checked ? { zapujc: 'Ano' } : { zapujc: '', komu: '' }, t.checked ? 'Zapůjčeno' : 'Zase doma'); if (t.checked) { kresliVse(); $(`[data-pole="${id}:komu"]`)?.focus(); } }
   if (t.dataset.soubor && t.files[0]) {
-    const [co, id] = t.dataset.soubor.split(':');
+    const [, id] = t.dataset.soubor.split(':');
     try {
-      if (co === 'foto') { await D.uprav(id, { foto: await zmensi(t.files[0]) }); toast('Obálka je uložená'); }
-      else toast(`Načteno: ${knih(await D.nacti(JSON.parse(await t.files[0].text())))}`);
-    } catch (x) { toast(x.message || 'Soubor nejde přečíst'); }
+      await D.uprav(id, { foto: await zmensi(t.files[0]) }); toast('Obálka je uložená');
+    } catch (x) { toast(x.message || 'Fotka nejde přečíst'); }
     t.value = '';
   }
 });
