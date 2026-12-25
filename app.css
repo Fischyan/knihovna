@@ -133,6 +133,13 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .pism{font-size:28px;padding:16px var(--okraj) 6px;color:var(--cerv);scroll-margin-top:calc(60px + env(safe-area-inset-top))}
 .pism a{text-decoration:none}
 .sabc{padding-right:14px}
+.radek.serie{text-align:left;background:none;border:0;cursor:pointer}
+.radek.serie .obal{box-shadow:3px -2px 0 -1px #4a4244,6px -4px 0 -2px #332d2f}
+.sip{width:10px;height:10px;margin:0 6px;border:solid var(--tlum);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
+.serie[aria-expanded=true]{background:var(--deska)}.serie[aria-expanded=true] .sip{transform:rotate(225deg)}
+.podseznam{background:var(--deska);margin-bottom:10px;border-left:3px solid var(--cerv)}
+.podseznam .dil{border-color:var(--cara)}
+.podseznam .cela{display:block;padding:14px var(--okraj);border-top:1px solid var(--cara);font-weight:600;font-size:14px}
 .abc{position:fixed;right:0;top:calc(64px + env(safe-area-inset-top));bottom:calc(var(--dole) + 6px);z-index:10;display:flex;flex-direction:column;justify-content:end;touch-action:none;user-select:none}
 .abc button{flex:0 1 19px;min-height:0;width:28px;text-align:center;font:700 12px/1 Figtree,sans-serif;color:var(--tlum)}
 
