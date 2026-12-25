@@ -1,7 +1,7 @@
 /**
  * Knihovna: sdílené úložiště pro oba telefony, uložené v tabulce, ke které skript patří.
- * Pracuje jen s listy „Appka“ (data) a „Záloha appky“ (čitelná kopie). List Katalog jen čte:
- * knihy, které do něj přibydou, převezme do appky. Do Katalogu ani do listu Přidat nic nezapisuje.
+ * Hlavní je appka. Data drží list „Appka“, čitelnou kopii „Záloha appky“ a list „Katalog“ se podle appky
+ * upravuje. Co kdo změní nebo přidá přímo v Katalogu, převezme se do appky. Do listu Přidat nic nezapisuje.
  *
  * @OnlyCurrentDoc
  */
@@ -47,6 +47,7 @@ function doPost(e) {
     if (d.klic !== klic_()) o = { chyba: 'Odkaz ke knihovně už neplatí.' };
     else if (d.akce === 'sync') o = sync_(d);
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
+    else if (d.akce === 'dohledej') o = dohledejObalky_();
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
@@ -59,12 +60,13 @@ function sync_(d) {
   zamek.waitLock(25000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet(), s = listData_(ss), n = s.getLastRow();
-    var radky = n > 1 ? s.getRange(2, 1, n - 1, 3).getValues() : [];
-    var stav = { knihy: {}, radek: {}, rev: 0, zmenene: {} };
+    var radky = n > 1 ? s.getRange(2, 1, n - 1, 4).getValues() : [];
+    var stav = { knihy: {}, radek: {}, rev: 0, zmenene: {}, zaklad: {}, novyZaklad: {} };
     radky.forEach(function (r, i) {
       if (!r[0]) return;
       var z = JSON.parse(r[2]); z.id = String(r[0]); z.rev = +r[1];
       stav.knihy[z.id] = z; stav.radek[z.id] = i + 2; stav.rev = Math.max(stav.rev, z.rev);
+      if (r[3]) stav.zaklad[z.id] = JSON.parse(r[3]);
     });
     var puvodni = stav.rev;
     prevezmiKatalog_(ss, stav, !radky.length);
@@ -73,6 +75,8 @@ function sync_(d) {
     (d.zmeny || []).forEach(function (z) {
       if (typeof z.id === 'string' && /^[\w-]{1,60}$/.test(z.id)) slucZmeny_(stav, z.id, z.f);
     });
+    var chybaKatalogu = '';
+    try { zapisKatalog_(ss, stav); } catch (x) { chybaKatalogu = String(x && x.message || x); }
     var ids = Object.keys(stav.zmenene);
     if (ids.length) {
       stav.rev = puvodni + 1;
@@ -80,22 +84,24 @@ function sync_(d) {
       ids.forEach(function (id) {
         var z = stav.knihy[id]; z.rev = stav.rev;
         var r = [id, z.rev, JSON.stringify({ f: z.f, t: z.t })];
-        if (stav.radek[id]) s.getRange(stav.radek[id], 1, 1, 3).setValues([r]); else nove.push(r);
+        if (stav.radek[id]) s.getRange(stav.radek[id], 1, 1, 3).setValues([r]);
+        else { nove.push(r); stav.radek[id] = Math.max(n, 1) + nove.length; }
       });
       if (nove.length) s.getRange(Math.max(n, 1) + 1, 1, nove.length, 3).setValues(nove);
       zaloha_(ss, stav);
     }
+    ulozZaklad_(s, stav);
     var od = +d.od || 0, ven = [];
     if (od > stav.rev) od = 0;
     for (var id in stav.knihy) if (stav.knihy[id].rev > od) ven.push({ id: id, f: stav.knihy[id].f, t: stav.knihy[id].t });
-    return { rev: stav.rev, knihy: ven };
+    return { rev: stav.rev, knihy: ven, katalog: chybaKatalogu };
   } finally { zamek.releaseLock(); }
 }
 function listData_(ss) {
   var s = ss.getSheetByName(LIST_DATA);
   if (!s) {
     s = ss.insertSheet(LIST_DATA, ss.getNumSheets());
-    s.getRange('A:C').setNumberFormat('@');
+    s.getRange('A:D').setNumberFormat('@');
     s.getRange(1, 1, 1, 3).setValues([['id', 'verze', 'data (needitovat, zapisuje appka)']]);
     s.hideSheet();
   }
@@ -132,39 +138,183 @@ function zaloha_(ss, stav) {
 }
 function text_(h) { return h === undefined || h === null ? '' : String(h); }
 
-// ---- Nové knihy z Katalogu (píše je tam večerní rutina) ----
+// ---- List Katalog ----
+// Sloupec D listu Appka si u každé knihy pamatuje, co bylo v Katalogu naposledy. Podle toho se pozná,
+// jestli hodnotu změnil někdo ručně v tabulce (převezme se), nebo appka (zapíše se do Katalogu).
+function hodnota_(p, h) {
+  h = String(h === undefined || h === null ? '' : h).replace(/\s+/g, ' ').trim();
+  if (h === '-' || (p === 'dil' && h === '0')) return '';
+  if (p === 'cena') return h.replace(/[^\d]/g, '');
+  if (p === 'vlast' && h === 'Na cestě') return 'Čeká na dodání'; // tak se to jmenuje v nabídce Katalogu
+  var d = /Datum$/.test(p) && /^(\d{1,2})\. ?(\d{1,2})\. ?(\d{4})$/.exec(h);
+  return d ? ('0' + d[1]).slice(-2) + '.' + ('0' + d[2]).slice(-2) + '.' + d[3] : h;
+}
+function srovnavaci_(p, h) { h = hodnota_(p, h); return p === 'isbn' ? isbn_(h) || h : p === 'dil' ? h.replace(',', '.') : h; }
+function zRadku_(r, sl) {
+  var f = {};
+  SLOUPCE.forEach(function (c) { f[c[1]] = sl[c[1]] < 0 ? '' : r[sl[c[1]]]; });
+  return f;
+}
+var VYCHOZI = { vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR', format: 'Kniha', zanr: 'Ostatní' };
+var NEROZHODNE = { vlast: ['Koupit', 'Nevydáno'], kStav: ['TBR'], yStav: ['TBR'] };
+
 function prevezmiKatalog_(ss, stav, poprve) {
   var s = ss.getSheetByName(LIST_KATALOG);
   if (!s || s.getLastRow() < 2) return;
   var h = s.getRange(1, 1, s.getLastRow(), s.getLastColumn()).getDisplayValues(), hlav = h.shift(), sl = {};
   SLOUPCE.forEach(function (c) { sl[c[1]] = hlav.indexOf(c[0]); });
   if (sl.nazev < 0 || sl.autor < 0) return;
-  var znam = {}, id;
-  for (id in stav.knihy) (stav.knihy[id].f.kat || '').split('\n').forEach(function (k) { if (k) znam[k] = true; });
-  var kolikrat = {}, ted = Date.now();
-  h.forEach(function (r) {
-    var f = {};
-    SLOUPCE.forEach(function (c) { var v = sl[c[1]] < 0 ? '' : String(r[sl[c[1]]]).replace(/\s+/g, ' ').trim(); if (v && v !== '-') f[c[1]] = v; });
-    if (!f.nazev) return;
+  var znam = {}, id, kolikrat = {}, ted = Date.now(), kde = {}, vic = [], nezname = [];
+  for (id in stav.knihy) (stav.knihy[id].f.kat || '').split('\n').forEach(function (k) { if (k) znam[k] = id; });
+  var klice = h.map(function (r, i) {
+    var f = zRadku_(r, sl);
+    if (!hodnota_('nazev', f.nazev)) return '';
     var k = klicKatalogu_(f);
     kolikrat[k] = (kolikrat[k] || 0) + 1;
     if (kolikrat[k] > 1) k += '#' + kolikrat[k];
-    if (znam[k]) return;
-    znam[k] = true;
-    if (f.dil === '0') delete f.dil;
-    if (f.cena) f.cena = f.cena.replace(/[^\d]/g, '');
+    if (!znam[k]) nezname.push(i);
+    else if (kde[znam[k]] === undefined) kde[znam[k]] = i;
+    else vic.push([i, znam[k]]);
+    return k;
+  });
+  nezname.forEach(function (i) {
+    var f = {}, r = zRadku_(h[i], sl), k = klice[i];
+    for (var p in r) { var v = hodnota_(p, r[p]); if (v) f[p] = v; }
     var stejna = najdiStejnou_(stav, f);
-    if (stejna) { // knihu už appka má: doplní se jen prázdné údaje
-      var dopln = { kat: (stejna.f.kat ? stejna.f.kat + '\n' : '') + k };
-      for (var p in f) if (!stejna.f[p]) dopln[p] = f[p];
-      sluc_(stav, stejna.id, dopln, ted);
+    if (stejna) {
+      sluc_(stav, stejna.id, { kat: (stejna.f.kat ? stejna.f.kat + '\n' : '') + k }, ted);
+      if (kde[stejna.id] === undefined) kde[stejna.id] = i; else vic.push([i, stejna.id]);
       return;
     }
     f.kat = k;
     if (!poprve) f.pridano = ted;
-    f.vlast = f.vlast || 'Koupeno'; f.kStav = f.kStav || 'TBR'; f.yStav = f.yStav || 'TBR'; f.format = f.format || 'Kniha'; f.zanr = f.zanr || 'Ostatní';
-    sluc_(stav, 'k' + otisk_(k), f, ted);
+    for (var q in VYCHOZI) f[q] = f[q] || VYCHOZI[q];
+    id = 'k' + otisk_(k);
+    if (stav.knihy[id]) id += otisk_(String(ted));
+    sluc_(stav, id, f, ted);
+    kde[id] = i;
   });
+  // Ruční úpravy v Katalogu. Když totéž mezitím změnila i appka, platí appka.
+  for (id in kde) {
+    var z = stav.knihy[id], bylo = stav.zaklad[id], radek = zRadku_(h[kde[id]], sl);
+    if (z.f.smazano) {
+      if (stav.zaklad[id] || !zapsanoUz_()) continue;
+      sluc_(stav, id, { smazano: false }, z.t.smazano + 1); // vyřazenou knihu někdo do Katalogu vrátil
+    }
+    for (var p in radek) {
+      var v = srovnavaci_(p, radek[p]), a = srovnavaci_(p, z.f[p]), zmena = {};
+      if (v === a || sl[p] < 0) continue;
+      if (bylo ? otisk_(v) !== bylo[p] && otisk_(a) === bylo[p] : v && !a) { zmena[p] = hodnota_(p, radek[p]); sluc_(stav, id, zmena, (z.t[p] || 0) + 1); }
+    }
+  }
+  // Druhý řádek stejné knihy (třeba od večerní rutiny): co ví navíc, přejde do appky, řádek pak zmizí.
+  vic.forEach(function (d) {
+    var z = stav.knihy[d[1]], r = zRadku_(h[d[0]], sl);
+    for (var p in r) {
+      var v = hodnota_(p, r[p]), zmena = {};
+      if (v && v !== z.f[p] && (!z.f[p] || (NEROZHODNE[p] || []).indexOf(z.f[p]) >= 0 && NEROZHODNE[p].indexOf(v) < 0)) { zmena[p] = v; sluc_(stav, z.id, zmena, (z.t[p] || 0) + 1); }
+    }
+  });
+  stav.katalog = { s: s, h: h, sl: sl, kde: kde, vic: vic, znam: znam };
+}
+function zapsanoUz_() { return !!PropertiesService.getScriptProperties().getProperty('katalogKopie'); }
+
+function zapisKatalog_(ss, stav) {
+  var K = stav.katalog;
+  if (!K) return;
+  var s = K.s, sl = K.sl, h = K.h, kde = K.kde, sirka = s.getLastColumn(), id, i;
+  if (!zapsanoUz_()) { // první zápis: napřed kopie celého listu
+    var den = Utilities.formatDate(new Date(), 'Europe/Prague', 'd. M. yyyy H.mm');
+    s.copyTo(ss).setName('Katalog kopie ' + den).hideSheet();
+    PropertiesService.getScriptProperties().setProperty('katalogKopie', den);
+  }
+  var pryc = {}, noveRadky = [], bunky = {};
+  if (K.vic.length <= 20) K.vic.forEach(function (d) { pryc[d[0]] = true; });
+  for (id in stav.knihy) {
+    var f = stav.knihy[id].f;
+    i = kde[id];
+    if (f.smazano) { if (i !== undefined) pryc[i] = true; if (stav.zaklad[id]) stav.novyZaklad[id] = ''; continue; }
+    var otisky = {}, zapsat = {};
+    SLOUPCE.forEach(function (c) {
+      var p = c[1], a = srovnavaci_(p, f[p]);
+      otisky[p] = otisk_(a);
+      if (i !== undefined && sl[p] >= 0 && a !== srovnavaci_(p, h[i][sl[p]])) { (bunky[p] = bunky[p] || []).push([i, f[p]]); zapsat[p] = f[p]; }
+    });
+    if (JSON.stringify(otisky) !== JSON.stringify(stav.zaklad[id] || '')) stav.novyZaklad[id] = JSON.stringify(otisky);
+    if (i === undefined) noveRadky.push(id);
+    var r = i === undefined ? f : zRadku_(h[i], sl);
+    for (var p in zapsat) r[p] = hodnota_(p, zapsat[p]);
+    var k = klicKatalogu_(r);
+    if (K.znam[k] && K.znam[k] !== id) k += '#2';
+    if (('\n' + (f.kat || '') + '\n').indexOf('\n' + k + '\n') < 0) sluc_(stav, id, { kat: (f.kat ? f.kat + '\n' : '') + k }, Date.now());
+  }
+  for (var p in bunky) zapisSloupec_(ss, s, sl[p] + 1, p, bunky[p]);
+
+  // Nové knihy patří k ostatním dílům série, série dohromady zůstanou podle čísel.
+  var kdo = {};
+  for (id in kde) kdo[kde[id]] = stav.knihy[id].f;
+  var plan = h.map(function (r, j) { return { j: j, serie: holy_(kdo[j] ? kdo[j].serie : r[sl.serie]), dil: cislo_(kdo[j] ? kdo[j].dil : r[sl.dil]) }; });
+  noveRadky.map(function (id) { var f = stav.knihy[id].f; return { id: id, serie: holy_(f.serie), dil: cislo_(f.dil) }; })
+    .sort(function (a, b) { return a.serie.localeCompare(b.serie) || a.dil - b.dil; })
+    .forEach(function (n) {
+      var prvni = -1, za = -1;
+      plan.forEach(function (x, j) { if (x.serie === n.serie) { if (prvni < 0) prvni = j; if (!n.serie || x.dil <= n.dil) za = j; } });
+      plan.splice(za >= 0 ? za + 1 : prvni >= 0 ? prvni : plan.length, 0, n);
+    });
+  var ukony = [], posledni = -1;
+  plan.forEach(function (x) {
+    if (x.id === undefined) { posledni = x.j; if (pryc[x.j]) ukony.push({ j: x.j, smaz: true }); return; }
+    var u = ukony[ukony.length - 1];
+    if (u && u.vloz && u.j === posledni) u.vloz.push(x.id); else ukony.push({ j: posledni, vloz: [x.id] });
+  });
+  ukony.reverse().forEach(function (u) { // odspodu, ať se čísla řádků neposouvají
+    if (u.smaz) { s.deleteRow(u.j + 2); return; }
+    var kam = u.j + 3, kolik = u.vloz.length;
+    if (u.j < 0) s.insertRowsBefore(2, kolik); else s.insertRowsAfter(u.j + 2, kolik);
+    SLOUPCE.forEach(function (c) {
+      if (sl[c[1]] >= 0) zapisSloupec_(ss, s, sl[c[1]] + 1, c[1], u.vloz.map(function (id, n) { return [kam - 2 + n, stav.knihy[id].f[c[1]]]; }));
+    });
+  });
+  // Vložené řádky na konci musí patřit i do filtru, jinak by se s ním neřadily.
+  var filtr = s.getFilter && s.getFilter();
+  if (filtr && noveRadky.length) {
+    var o = filtr.getRange(), aktivni = false;
+    for (var q = o.getColumn(); q <= o.getLastColumn(); q++) if (filtr.getColumnFilterCriteria(q)) aktivni = true;
+    if (!aktivni && o.getLastRow() < s.getLastRow()) { filtr.remove(); s.getRange(o.getRow(), o.getColumn(), s.getLastRow() - o.getRow() + 1, o.getNumColumns()).createFilter(); }
+  }
+}
+function cislo_(d) { var n = parseFloat(String(d || '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+// Zapíše hodnoty do jednoho sloupce, sousední řádky najednou.
+function zapisSloupec_(ss, s, sloupec, p, h) {
+  h.sort(function (a, b) { return a[0] - b[0]; });
+  for (var a = 0, b; a < h.length; a = b) {
+    for (b = a + 1; b < h.length && h[b][0] === h[b - 1][0] + 1;) b++;
+    var o = s.getRange(h[a][0] + 2, sloupec, b - a, 1), ven = [];
+    for (var i = a; i < b; i++) ven.push([bunka_(ss, p, h[i][1])]);
+    if (p === 'isbn') o.setNumberFormat('@');
+    if (/Datum$/.test(p)) o.setNumberFormat('dd.mm.yyyy');
+    if (p === 'anot') o.setWrap(false);
+    o.setValues(ven);
+  }
+}
+function bunka_(ss, p, h) {
+  h = hodnota_(p, h);
+  if (p === 'serie') return h || '-';
+  if (h === 'Čeká na dodání') return 'Na cestě';
+  if (!h) return '';
+  if (p === 'cena' || (p === 'dil' && /^\d+$/.test(h))) return +h;
+  if (/Datum$/.test(p)) return /^\d\d\.\d\d\.\d{4}$/.test(h) ? Utilities.parseDate(h, ss.getSpreadsheetTimeZone(), 'dd.MM.yyyy') : h;
+  // Tabulka by si text jako „1984“ nebo „=x“ vyložila po svém.
+  return p === 'isbn' || (/^[^=+\-@'\d]/.test(h) && /[^\d.,:\/ ]/.test(h)) ? h : "'" + h;
+}
+function ulozZaklad_(s, stav) {
+  var ids = Object.keys(stav.novyZaklad).filter(function (id) { return stav.radek[id]; });
+  if (!ids.length) return;
+  if (ids.length > 30) { // hodně naráz: celý sloupec jedním zápisem
+    var o = s.getRange(2, 4, s.getLastRow() - 1, 1), v = o.getValues();
+    ids.forEach(function (id) { v[stav.radek[id] - 2][0] = stav.novyZaklad[id]; });
+    o.setValues(v);
+  } else ids.forEach(function (id) { s.getRange(stav.radek[id], 4).setValue(stav.novyZaklad[id]); });
 }
 function klicKatalogu_(f) { return [f.autor, f.nazev, f.serie, f.dil].map(holy_).join('|'); }
 function holy_(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
@@ -222,7 +372,75 @@ var DK = 'https://www.databazeknih.cz';
 function podleIsbn_(isbn) {
   isbn = isbn_(isbn);
   if (!/^97[89]\d{10}$/.test(isbn)) throw new Error('Neplatné ISBN.');
-  return zDatabazeKnih_(isbn) || zGoogleBooks_(isbn);
+  var k = zDatabazeKnih_(isbn) || zGoogleBooks_(isbn) || zOpenLibrary_(isbn);
+  if (k && !k.obalka) k.obalka = anglickaObalka_(isbn);
+  return k;
+}
+function zOpenLibrary_(isbn) {
+  try {
+    var r = UrlFetchApp.fetch('https://openlibrary.org/search.json?q=isbn:' + isbn + '&fields=title,author_name&limit=1', { muteHttpExceptions: true });
+    var v = JSON.parse(r.getContentText()).docs[0];
+    return v ? { nazev: v.title, autor: (v.author_name || []).join(', '), isbn: isbn } : null;
+  } catch (e) { return null; }
+}
+
+// ---- Obálky: česká má přednost, anglická je náhrada, dokud kniha nevyjde česky ----
+var CESKA = /^https:\/\/www\.databazeknih\.cz\//;
+function obrazek_(r) { return r.getResponseCode() === 200 && /^image\//.test(r.getHeaders()['Content-Type'] || '') && r.getContent().length > 2000; }
+function anglickaObalka_(isbn) {
+  isbn = isbn_(isbn);
+  if (!/^97[89]\d{10}$/.test(isbn) || /^97880/.test(isbn)) return '';
+  var u = [];
+  if (/^978/.test(isbn)) {
+    for (var i = 0, c = 0, d = isbn.slice(3, 12); i < 9; i++) c += (10 - i) * d[i];
+    c = (11 - c % 11) % 11;
+    u.push('https://images-na.ssl-images-amazon.com/images/P/' + d + (c === 10 ? 'X' : c) + '.01.LZZZZZZZ.jpg');
+  }
+  u.push('https://covers.openlibrary.org/b/isbn/' + isbn + '-L.jpg?default=false');
+  for (var j = 0; j < u.length; j++) try { if (obrazek_(UrlFetchApp.fetch(u[j], { muteHttpExceptions: true }))) return u[j]; } catch (e) { /* další zdroj */ }
+  return '';
+}
+function stranka_(u) {
+  try { var r = UrlFetchApp.fetch(u, { muteHttpExceptions: true }); return r.getResponseCode() === 200 ? r.getContentText('UTF-8') : ''; } catch (e) { return ''; }
+}
+function ceskaObalka_(f, autori) {
+  var isbn = isbn_(f.isbn), k = null;
+  if (CESKA.test(f.dk || '')) k = rozeberDK_(stranka_(f.dk));
+  else if (/^97880/.test(isbn)) k = zDatabazeKnih_(isbn);
+  else if (/^\d+$/.test(f.dil || '')) { // cizí vydání: nevyšel mezitím stejný díl česky?
+    var prijmeni = holy_(String(f.autor || '').split(',')[0]).split(' ').pop();
+    if (prijmeni.length < 3) return null;
+    if (!(prijmeni in autori)) {
+      var a = stranka_(DK + '/vyhledavani/autori?q=' + encodeURIComponent(prijmeni)), m, re = /\/autori\/([a-z0-9-]+)-(\d+)/g, cesta = {};
+      while ((m = re.exec(a))) if (m[1].split('-').pop() === prijmeni) cesta[m[1] + '-' + m[2]] = true;
+      cesta = Object.keys(cesta);
+      autori[prijmeni] = cesta.length === 1 ? stranka_(DK + '/vydane-knihy/' + cesta[0]) : '';
+    }
+    var najdi = new RegExp('/prehled-knihy/[a-z0-9-]+-' + f.dil + '-\\d+', 'g'), odkazy = {};
+    (autori[prijmeni].match(najdi) || []).forEach(function (o) { odkazy[o] = true; });
+    odkazy = Object.keys(odkazy);
+    if (odkazy.length !== 1) return null; // víc sérií se stejným číslem dílu, radši nic než špatná obálka
+    k = rozeberDK_(stranka_(DK + odkazy[0]));
+    if (!k || !/^97880/.test(k.isbnKnihy) || k.dil !== f.dil) return null;
+  }
+  return k && k.obalka ? k : null;
+}
+// Appka to spouští jednou denně na pozadí, pokaždé pár knih, které českou obálku nemají.
+function dohledejObalky_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), s = listData_(ss), P = PropertiesService.getScriptProperties();
+  var kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), dal = {};
+  var ceka = (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; })
+    .filter(function (z) { if (z.f.smazano || CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return dal[z.id] !== dnes; })
+    .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
+  var zmeny = [], autori = {}, ted = Date.now();
+  ceka.slice(0, 12).forEach(function (z) {
+    var k = ceskaObalka_(z.f, autori), u = k ? k.obalka : z.f.obalka ? '' : anglickaObalka_(z.f.isbn);
+    dal[z.id] = dnes;
+    if (u) zmeny.push({ id: z.id, f: k ? { obalka: [u, ted], dk: [k.dk, ted] } : { obalka: [u, ted] } });
+  });
+  if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
+  P.setProperty('obalkyKdy', JSON.stringify(dal));
+  return { nove: zmeny.length, zbyva: Math.max(0, ceka.length - 12) };
 }
 function zDatabazeKnih_(isbn) {
   try {
@@ -237,7 +455,7 @@ function rozeberDK_(t, isbn) {
   var s = /book_detail_serie_info">([\s\S]{0,900}?)<h1/.exec(t), nazev = s && /href='\/serie\/[^']*' title='([^']*)'/.exec(s[1]), dil = s && />\s*([\d.,]+)\. díl/.exec(s[1]);
   var popis = /<p class='new2 odtop'>([\s\S]*?)<\/p>/.exec(t), ob = /srcset="([^"?]*\/bmid_[^"?]*\.webp)/.exec(t);
   return {
-    nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
+    isbnKnihy: isbn_(k.isbn), nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
     serie: nazev ? cisty_(nazev[1]) : '', dil: dil ? dil[1].replace(',', '.') : '', zanr: zanr_([].concat(k.genre || []).join(' ')),
     anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || ''
   };
@@ -261,9 +479,10 @@ function cisty_(s) {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
 }
 
-// Obrázky pro telefon. Bere jen obálky z Databáze knih, ať skript neslouží ke stahování čehokoli.
+// Obrázky pro telefon. Bere jen známé zdroje obálek, ať skript neslouží ke stahování čehokoli.
+var ZDROJE_OBALEK = /^https:\/\/(www\.databazeknih\.cz\/img\/books\/|images-na\.ssl-images-amazon\.com\/images\/P\/|covers\.openlibrary\.org\/b\/|images\.yenpress\.com\/imgs\/)[\w\/.?=&-]+$/;
 function obalky_(url) {
-  var ok = url.slice(0, 12).map(function (u) { return /^https:\/\/www\.databazeknih\.cz\/img\/books\/[\w\/.-]+$/.test(u) ? u : null; });
+  var ok = url.slice(0, 12).map(function (u) { return ZDROJE_OBALEK.test(u) ? u : null; });
   var ptat = ok.filter(Boolean), odp = ptat.length ? UrlFetchApp.fetchAll(ptat.map(function (u) { return { url: u, muteHttpExceptions: true }; })) : [], i = 0;
   return ok.map(function (u) {
     if (!u) return '';

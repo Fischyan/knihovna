@@ -10,15 +10,20 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
       nazev, h,
       getLastRow: () => { let n = h.length; while (n && !h[n - 1]?.some((x) => x !== '' && x !== undefined)) n--; return n; },
       getLastColumn: () => Math.max(1, ...h.map((r) => r?.length || 0)),
-      getMaxRows: () => Math.max(1000, h.length), insertRowsAfter() {}, hideSheet() { s.skryty = true; }, setFrozenRows() {},
+      getMaxRows: () => Math.max(1000, h.length), hideSheet() { s.skryty = true; return s; }, getFilter: () => null,
+      insertRowsAfter(r, n) { while (h.length < r) h.push([]); h.splice(r, 0, ...Array.from({ length: n }, () => [])); },
+      insertRowsBefore(r, n) { s.insertRowsAfter(r - 1, n); }, deleteRow(r) { h.splice(r - 1, 1); },
+      copyTo: () => list(`Kopie ${nazev}`, h.map((x) => [...x])), setName(n) { delete sheets[s.nazev]; s.nazev = n; sheets[n] = s; return s; }, setFrozenRows() {},
       getRange(r, c, nr = 1, nc = 1) {
         if (typeof r === 'string') return { setNumberFormat() {} };
+        if (r < 1 || c < 1 || nr < 1 || nc < 1) throw new Error('rozsah mimo list');
         const o = {
           getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => h[r - 1 + i]?.[c - 1 + j] ?? '')),
-          getDisplayValues: () => o.getValues().map((x) => x.map(String)),
+          getDisplayValues: () => o.getValues().map((x) => x.map((z) => (z instanceof Date ? z.toISOString().slice(0, 10).split('-').reverse().join('.') : String(z)))),
+          setValue: (v) => o.setValues([[v]]), setWrap: () => o,
           setValues(v) {
             if (v.length !== nr || v.some((x) => x.length !== nc)) throw new Error('rozměr nesedí');
-            v.forEach((x, i) => { const y = (h[r - 1 + i] ||= []); x.forEach((z, j) => { if (String(z).length > 50000) throw new Error('buňka je moc dlouhá'); y[c - 1 + j] = z; }); });
+            v.forEach((x, i) => { const y = (h[r - 1 + i] ||= []); x.forEach((z, j) => { if (String(z).length > 50000) throw new Error('buňka je moc dlouhá'); y[c - 1 + j] = typeof z === 'string' ? z.replace(/^'/, '') : z; }); });
             s.zapisy = (s.zapisy || 0) + 1; return o;
           },
           clearContent() { for (let i = 0; i < nr; i++) if (h[r - 1 + i]) for (let j = 0; j < nc; j++) h[r - 1 + i][c - 1 + j] = ''; return o; },
@@ -31,7 +36,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
   };
   for (const [n, h] of Object.entries(listy)) list(n, h);
   const vlast = {};
-  const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => list(n), getNumSheets: () => Object.keys(sheets).length };
+  const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => list(n), getSpreadsheetTimeZone: () => 'Europe/Prague', getNumSheets: () => Object.keys(sheets).length };
   const ctx = vm.createContext({
     console, SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => vlast[k] ?? null, setProperty: (k, v) => { vlast[k] = v; } }) },
@@ -39,11 +44,11 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
     UrlFetchApp: { fetch, fetchAll: (p) => p.map((x) => fetch(x.url)) },
     Utilities: {
-      getUuid: () => crypto.randomUUID(), formatDate: () => new Date().toISOString().slice(0, 10),
+      getUuid: () => crypto.randomUUID(), parseDate: (d) => new Date(`${d.split('.').reverse().join('-')}T00:00:00Z`), formatDate: () => new Date().toISOString().slice(0, 10),
       base64Encode: (b) => Buffer.from(b).toString('base64'), base64Decode: (s) => Buffer.from(s, 'base64'), newBlob: (b) => b,
       ungzip: (b) => ({ getDataAsString: () => zlib.gunzipSync(b).toString('utf8') }),
     },
   });
   vm.runInContext(kod, ctx);
-  return { sheets, ctx, klic: () => vm.runInContext('klic_()', ctx), post: (o) => JSON.parse(ctx.doPost({ postData: { contents: typeof o === 'string' ? o : JSON.stringify(o) } }).t) };
+  return { sheets, ctx, vlast, klic: () => vm.runInContext('klic_()', ctx), post: (o) => JSON.parse(ctx.doPost({ postData: { contents: typeof o === 'string' ? o : JSON.stringify(o) } }).t) };
 }

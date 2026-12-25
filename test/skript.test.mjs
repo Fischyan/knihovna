@@ -15,15 +15,17 @@ test('bez správného klíče nic nevydá', () => {
   assert.ok(s.post({ akce: 'sync', od: 0 }).chyba);
   assert.ok(s.post('nesmysl').chyba);
 });
-test('převezme Katalog, zapíše zálohu a Katalog nezmění', () => {
+test('převezme Katalog, zapíše zálohu a v Katalogu nic nepřepíše, když není co', () => {
   const s = start(), pred = JSON.stringify(s.sheets.Katalog.h), o = s.sync();
   assert.equal(o.knihy.length, 3);
   const p = o.knihy.find((k) => k.f.nazev === 'První kniha').f;
   assert.deepEqual([p.serie, p.cena, p.yStav], ['Řada', '339', 'Přečteno']);
   assert.equal(o.knihy.find((k) => k.f.nazev === 'Sama').f.serie, undefined);
   assert.equal(s.sheets['Záloha appky'].h.length, 4);
-  assert.equal(JSON.stringify(s.sheets.Katalog.h), pred);
-  assert.equal(s.sheets.Katalog.zapisy, undefined);
+  assert.equal(JSON.stringify(s.sheets.Katalog.h), pred); // nula v Díl a pomlčka v Série zůstanou
+  const kopie = Object.keys(s.sheets).find((n) => n.startsWith('Katalog kopie'));
+  assert.equal(JSON.stringify(s.sheets[kopie].h), pred);
+  assert.equal(s.sheets[kopie].skryty, true);
 });
 test('druhý telefon dostane jen to, co se změnilo', () => {
   const s = start(), a = s.sync(), id = a.knihy[0].id;
@@ -79,4 +81,82 @@ test('připravená data se použijí jen při prvním srovnání', async () => {
   assert.equal(t.f.vlast, 'Koupit');
   s.post({ klic: s.klic(), akce: 'sync', rev: 0, zacatek: zabal({ d: [], n: [['dDalsi', { nazev: 'Pátá', serie: 'Řada', dil: '5' }]] }) });
   assert.ok(!s.sync().knihy.some((k) => k.id === 'dDalsi'));
+});
+
+// ---- Katalog podle appky ----
+const T = () => Date.now() + 5000;
+const radek = (s, nazev) => s.sheets.Katalog.h.filter((r) => r[1] === nazev);
+const id = (o, nazev) => o.knihy.find((k) => k.f.nazev === nazev && !k.f.smazano)?.id;
+test('změna v appce se zapíše do správného řádku Katalogu', () => {
+  const s = start(), o = s.sync();
+  s.sync(0, [{ id: id(o, 'Druhá kniha'), f: { vlast: ['Koupeno', T()], kDatum: ['25.12.2026', T()], cena: ['399', T()], isbn: ['978-80-7449-874-9', T()] } }]);
+  const r = radek(s, 'Druhá kniha')[0];
+  assert.deepEqual([r[6], r[7], r[14], r[9] instanceof Date], ['Koupeno', 399, '978-80-7449-874-9', true]);
+  const pred = s.sheets.Katalog.zapisy; s.sync();
+  assert.equal(s.sheets.Katalog.zapisy, pred);
+});
+test('nová kniha z appky se vloží ke své sérii, samostatná k samostatným', () => {
+  const s = start(); s.sync();
+  let c = 0; const n = (nazev, serie, dil) => ({ id: `n${c++}`, f: Object.fromEntries(Object.entries({ nazev, autor: 'Jan Vzorný', serie, dil, vlast: 'Koupit' }).map(([k, v]) => [k, [v, 1]])) });
+  s.sync(0, [n('Čtvrtá', 'Řada', '4'), n('Nultá', 'Řada', '0.5'), n('Třetí', 'Řada', '3'), n('Volná', '', ''), n('Jiná', 'Nová řada', '1')]);
+  assert.deepEqual(s.sheets.Katalog.h.slice(1).map((r) => r[1]), ['Nultá', 'První kniha', 'Druhá kniha', 'Třetí', 'Čtvrtá', 'Sama', 'Volná', 'Jiná']);
+  assert.equal(radek(s, 'Volná')[0][2], '-');
+  const o = s.sync(); assert.equal(o.knihy.length, 8); assert.equal(s.sheets.Katalog.h.length, 9);
+});
+test('ruční úprava v Katalogu přejde do appky, při střetu platí appka', () => {
+  const s = start(), o = s.sync();
+  radek(s, 'První kniha')[0][8] = 'Odloženo'; radek(s, 'První kniha')[0][12] = 'půjčila máma';
+  s.sync(0, [{ id: id(o, 'První kniha'), f: { kStav: ['Rozečteno', T()] } }]);
+  const f = s.sync().knihy.find((k) => k.f.nazev === 'První kniha').f;
+  assert.deepEqual([f.kStav, f.pozn], ['Rozečteno', 'půjčila máma']);
+  assert.equal(radek(s, 'První kniha')[0][8], 'Rozečteno');
+  radek(s, 'První kniha')[0][8] = 'Přečteno'; s.sync();
+  assert.equal(s.sync().knihy.find((k) => k.f.nazev === 'První kniha').f.kStav, 'Přečteno');
+});
+test('přejmenování v appce ani seřazení Katalogu nic nezdvojí', () => {
+  const s = start(), o = s.sync();
+  s.sync(0, [{ id: id(o, 'Druhá kniha'), f: { nazev: ['Druhá, opravená', T()] } }]);
+  const h = s.sheets.Katalog.h; h.splice(1, h.length - 1, ...h.slice(1).reverse());
+  assert.equal(s.sync().knihy.length, 3);
+  assert.equal(h.length, 4); assert.equal(radek(s, 'Druhá, opravená').length, 1);
+});
+test('řádek od večerní rutiny ke knize, která už v Katalogu je, se sloučí', () => {
+  const s = start(); s.sync();
+  s.sheets.Katalog.h.push(['Jan Vzorný', 'Druhá kniha', 'Řada', '2', 'Fantasy', 'Kniha', 'Koupeno', '300 Kč', 'TBR', '', 'TBR']);
+  const o = s.sync(), f = o.knihy.find((k) => k.f.nazev === 'Druhá kniha').f;
+  assert.deepEqual([o.knihy.length, f.vlast, f.cena, f.kStav], [3, 'Koupeno', '300', 'Nebudu']);
+  assert.equal(radek(s, 'Druhá kniha').length, 1); assert.equal(radek(s, 'Druhá kniha')[0][6], 'Koupeno');
+});
+test('vyřazená kniha z Katalogu zmizí, vrácením se do něj vrátí', () => {
+  const s = start(), o = s.sync(), k = id(o, 'Sama');
+  s.sync(0, [{ id: k, f: { smazano: [true, T()] } }]); s.sync();
+  assert.equal(radek(s, 'Sama').length, 0);
+  s.sync(0, [{ id: k, f: { smazano: [false, T() + 1] } }]);
+  assert.equal(radek(s, 'Sama').length, 1); assert.equal(s.sync().knihy.length, 3);
+});
+test('na cestě se v Katalogu jmenuje jinak a nezacyklí se', () => {
+  const s = start(), o = s.sync();
+  s.sync(0, [{ id: id(o, 'Druhá kniha'), f: { vlast: ['Čeká na dodání', T()] } }]);
+  assert.equal(radek(s, 'Druhá kniha')[0][6], 'Na cestě');
+  assert.equal(s.sync().knihy.find((x) => x.f.nazev === 'Druhá kniha').f.vlast, 'Čeká na dodání');
+});
+
+// ---- Obálky ----
+const odp = (telo, typ = 'text/html') => ({ getResponseCode: () => (telo ? 200 : 404), getHeaders: () => ({ 'Content-Type': typ }), getContent: () => ({ length: telo.length }), getContentText: () => telo });
+test('cizí kniha dostane anglickou obálku a po českém vydání českou', () => {
+  let cesky = false;
+  const fetch = (u) => {
+    if (u.includes('amazon')) return odp('x'.repeat(5000), 'image/jpeg');
+    if (!cesky) return odp('');
+    if (u.includes('vyhledavani/autori')) return odp("<a href='/autori/fudzino-omori-5'>");
+    if (u.includes('vydane-knihy')) return odp("'/prehled-knihy/danmachi-1-11' '/prehled-knihy/danmachi-2-12'");
+    if (u.endsWith('danmachi-2-12')) return odp(`<div class="book_detail_serie_info"><a href='/serie/d-1' title='DanMachi'>x</a> <b> 2. díl</b><h1><script type="application/ld+json">{"@type":"Book","name":"DanMachi 2","isbn":"978-80-000-0000-0","url":"https://www.databazeknih.cz/prehled-knihy/danmachi-2-12"}</script><source srcset="https://www.databazeknih.cz/img/books/1_/12/bmid_d.webp?v=1">`);
+    return odp('');
+  };
+  const s = spustSkript({ Katalog: [HL, ['Fujino Omori', 'DanMachi, Vol. 2', 'DanMachi', '2', 'Fantasy', 'Kniha', 'Koupeno', '', 'TBR', '', 'TBR', '', '', '', '978-0-316-34014-4']] }, { fetch }), klic = s.klic();
+  const ob = () => s.post({ akce: 'sync', klic, od: 0, zmeny: [] }).knihy[0].f.obalka;
+  ob(); s.post({ akce: 'dohledej', klic });
+  assert.equal(ob(), 'https://images-na.ssl-images-amazon.com/images/P/0316340146.01.LZZZZZZZ.jpg');
+  cesky = true; s.vlast.obalkyKdy = '{}'; s.post({ akce: 'dohledej', klic });
+  assert.equal(ob(), 'https://www.databazeknih.cz/img/books/1_/12/bmid_d.webp');
 });
