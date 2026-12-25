@@ -166,3 +166,24 @@ test('cizí kniha dostane anglickou obálku a po českém vydání českou', () 
   cesky = true; s.vlast.obalkyKdy = '{}'; s.post({ akce: 'dohledej', klic });
   assert.equal(ob(), 'https://www.databazeknih.cz/img/books/1_/12/bmid_d.webp');
 });
+
+test('kniha i audiokniha najednou: ručně v Katalogu, z appky i druhým řádkem', () => {
+  const s = start(), o = s.sync(), f = () => s.sync().knihy.find((k) => k.f.nazev === 'První kniha').f.format;
+  radek(s, 'První kniha')[0][5] = 'Audiokniha,Kniha'; assert.equal(f(), 'Kniha, Audiokniha');
+  s.sync(0, [{ id: id(o, 'První kniha'), f: { format: ['Kniha, Ebook', T()] } }]);
+  assert.equal(radek(s, 'První kniha')[0][5], 'Kniha, Ebook');
+  s.sheets.Katalog.h.push(['Jan Vzorný', 'První kniha', 'Řada', '1', 'Fantasy', 'Audiokniha', 'Koupeno', '', '', '', '']);
+  assert.equal(f(), 'Kniha, Audiokniha, Ebook'); s.sync(); assert.equal(radek(s, 'První kniha').length, 1);
+  assert.equal(radek(s, 'První kniha')[0][5], 'Kniha, Audiokniha, Ebook');
+});
+test('obálka přejde na nejnovější české vydání stejného formátu, ISBN zůstane', () => {
+  const v = (id, rok, typ) => `<a href="/prehled-knihy/x-${id}">
+    <picture><source srcset="https://www.databazeknih.cz/img/books/1_/${id}/x.webp?v=1" type="image/webp"></picture></a><img class="format_${typ} odright" src="/a.svg"> ${rok}<span>`;
+  const fetch = (u) => (u.includes('dalsi-vydani') ? odp(v(30, 2099, 'book') + v(25, 2025, 'audio') + v(22, 2022, 'book') + v(10, 2010, 'book')) : u.includes('bmid_x') ? odp('x'.repeat(5000), 'image/webp') : odp(''));
+  const s = spustSkript({ Katalog: [HL, ['A B', 'X', '-', '', 'Fantasy', 'Kniha', 'Koupeno', '', 'TBR', '', 'TBR', '', '', '', '978-80-7449-874-9']] }, { fetch }), klic = s.klic();
+  const f = (z = []) => s.post({ akce: 'sync', klic, od: 0, zmeny: z }).knihy[0];
+  const k = f(); f([{ id: k.id, f: { dk: ['https://www.databazeknih.cz/prehled-knihy/x-10', 5], obalka: ['https://www.databazeknih.cz/img/books/1_/10/bmid_x.webp', 5] } }]);
+  s.post({ akce: 'dohledej', klic });
+  assert.equal(f().f.obalka, 'https://www.databazeknih.cz/img/books/1_/22/bmid_x.webp'); assert.equal(f().f.isbn, k.f.isbn);
+  assert.equal(s.post({ akce: 'dohledej', klic }).nove, 0);
+});

@@ -47,7 +47,7 @@ function doPost(e) {
     if (d.klic !== klic_()) o = { chyba: 'Odkaz ke knihovně už neplatí.' };
     else if (d.akce === 'sync') o = sync_(d);
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
-    else if (d.akce === 'dohledej') o = dohledejObalky_();
+    else if (d.akce === 'dohledej') o = dohledejObalky_(+d.vydani);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
@@ -145,9 +145,16 @@ function hodnota_(p, h) {
   h = String(h === undefined || h === null ? '' : h).replace(/\s+/g, ' ').trim();
   if (h === '-' || (p === 'dil' && h === '0')) return '';
   if (p === 'cena') return h.replace(/[^\d]/g, '');
+  if (p === 'format') return formaty_(h);
   if (p === 'vlast' && h === 'Na cestě') return 'Čeká na dodání'; // tak se to jmenuje v nabídce Katalogu
   var d = /Datum$/.test(p) && /^(\d{1,2})\. ?(\d{1,2})\. ?(\d{4})$/.exec(h);
   return d ? ('0' + d[1]).slice(-2) + '.' + ('0' + d[2]).slice(-2) + '.' + d[3] : h;
+}
+// Kniha může být doma ve víc formátech najednou, třeba „Kniha, Audiokniha“. Pořadí je vždy stejné, spoléhají na něj i součty v Dashboardu.
+var FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
+function formaty_(h) {
+  var c = h.split(/\s*[,+;\/]\s*/).filter(Boolean), zname = FORMATY.filter(function (x) { return c.some(function (y) { return y.toLowerCase().replace(/^e-/, 'e') === x.toLowerCase(); }); });
+  return zname.length ? zname.join(', ') : h;
 }
 function srovnavaci_(p, h) { h = hodnota_(p, h); return p === 'isbn' ? isbn_(h) || h : p === 'dil' ? h.replace(',', '.') : h; }
 function zRadku_(r, sl) {
@@ -212,6 +219,7 @@ function prevezmiKatalog_(ss, stav, poprve) {
     var z = stav.knihy[d[1]], r = zRadku_(h[d[0]], sl);
     for (var p in r) {
       var v = hodnota_(p, r[p]), zmena = {};
+      if (p === 'format' && v && z.f.format) { v = formaty_(z.f.format + ',' + v); if (v !== z.f.format) sluc_(stav, z.id, { format: v }, (z.t.format || 0) + 1); continue; }
       if (v && v !== z.f[p] && (!z.f[p] || (NEROZHODNE[p] || []).indexOf(z.f[p]) >= 0 && NEROZHODNE[p].indexOf(v) < 0)) { zmena[p] = v; sluc_(stav, z.id, zmena, (z.t[p] || 0) + 1); }
     }
   });
@@ -429,12 +437,46 @@ function ceskaObalka_(f, autori) {
   }
   return k && k.obalka ? k : null;
 }
+// Obálka nejnovějšího českého vydání ve formátu, který máte doma. ISBN se nemění, na poličce může být starší výtisk.
+function vydaniZeStranky_(t, formaty, ted) {
+  var f = formaty.map(function (x) { return { Kniha: 'book', Audiokniha: 'audio', Ebook: 'ebook' }[x]; }), rok = new Date().getFullYear();
+  var v = t.split(/<a href="(?=\/prehled-knihy\/[^"]+">\s*<picture>)/).slice(1).map(function (c) {
+    var o = /srcset="(https:\/\/www\.databazeknih\.cz\/img\/books\/[^"?]+\.webp)/.exec(c), z = /class="format_(\w+)[^>]*>\s*(\d{4})\b/.exec(c);
+    return o && z ? { obalka: o[1], format: z[1], rok: +z[2] } : null;
+  }).filter(function (x) { return x && x.rok <= rok; });
+  for (var i = 0; i < f.length; i++) {
+    var moje = v.filter(function (x) { return x.format === f[i]; }).sort(function (a, b) { return b.rok - a.rok; });
+    if (!moje.length) continue;
+    moje = moje.filter(function (x) { return x.rok === moje[0].rok; });
+    var cislo = function (u) { return (/\/books\/\d+_\/(\d+)\//.exec(u || '') || [])[1]; };
+    return moje.some(function (x) { return cislo(x.obalka) === cislo(ted); }) ? null : moje[0].obalka;
+  }
+  return null;
+}
+// Knihy se střídají po kouskách podle abecedy id, takže se celá knihovna projde zhruba za měsíc.
+function novaVydani_(knihy, kolik) {
+  var P = PropertiesService.getScriptProperties(), od = P.getProperty('vydaniOd') || '';
+  var vse = knihy.filter(function (z) { return /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\//.test(z.f.dk || '') && CESKA.test(z.f.obalka || ''); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+  var ted = vse.filter(function (z) { return z.id > od; }).slice(0, kolik), zmeny = [];
+  if (ted.length) {
+    var odp = UrlFetchApp.fetchAll(ted.map(function (z) { return { url: z.f.dk.replace('/prehled-knihy/', '/dalsi-vydani/'), muteHttpExceptions: true }; })), nove = [];
+    odp.forEach(function (r, i) {
+      var u = r.getResponseCode() === 200 && vydaniZeStranky_(r.getContentText('UTF-8'), formaty_(ted[i].f.format || 'Kniha').split(', '), ted[i].f.obalka);
+      if (u) nove.push([ted[i].id, u.replace(/\/([^\/]+)$/, '/bmid_$1'), u]);
+    });
+    if (nove.length) UrlFetchApp.fetchAll(nove.map(function (n) { return { url: n[1], muteHttpExceptions: true }; })).forEach(function (r, i) {
+      zmeny.push({ id: nove[i][0], f: { obalka: [obrazek_(r) ? nove[i][1] : nove[i][2], Date.now()] } });
+    });
+  }
+  P.setProperty('vydaniOd', ted.length < kolik ? '' : ted[ted.length - 1].id);
+  return { zmeny: zmeny, konec: ted.length < kolik };
+}
 // Appka to spouští jednou denně na pozadí, pokaždé pár knih, které českou obálku nemají.
-function dohledejObalky_() {
+function dohledejObalky_(vydani) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), s = listData_(ss), P = PropertiesService.getScriptProperties();
   var kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), dal = {};
-  var ceka = (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; })
-    .filter(function (z) { if (z.f.smazano || CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return dal[z.id] !== dnes; })
+  var vse = (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; }).filter(function (z) { return !z.f.smazano; });
+  var ceka = vse.filter(function (z) { if ( CESKA.test(z.f.obalka || '')) return false; dal[z.id] = kdy[z.id] || ''; return dal[z.id] !== dnes; })
     .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
   var zmeny = [], autori = {}, ted = Date.now();
   ceka.slice(0, 12).forEach(function (z) {
@@ -442,9 +484,11 @@ function dohledejObalky_() {
     dal[z.id] = dnes;
     if (u) zmeny.push({ id: z.id, f: k ? { obalka: [u, ted], dk: [k.dk, ted] } : { obalka: [u, ted] } });
   });
+  var v = novaVydani_(vse, Math.min(vydani || 15, 60));
+  zmeny = zmeny.concat(v.zmeny);
   if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
   P.setProperty('obalkyKdy', JSON.stringify(dal));
-  return { nove: zmeny.length, zbyva: Math.max(0, ceka.length - 12) };
+  return { nove: zmeny.length, zbyva: Math.max(0, ceka.length - 12), konec: v.konec };
 }
 function zDatabazeKnih_(isbn) {
   try {

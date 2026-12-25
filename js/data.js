@@ -171,7 +171,7 @@ async function dohledejObalky() {
   localStorage.dohledano = dnes;
   try {
     let o, nove = 0;
-    for (let i = 0; i < 4; i++) { o = await volej('dohledej', {}, 120000); nove += o.nove; if (!o.zbyva) break; }
+    for (let i = 0; i < 3; i++) { o = await volej('dohledej', {}, 120000); nove += o.nove; if (!o.zbyva) break; }
     if (nove) srovnejBrzy(0);
   } catch { /* zkusí se zítra */ }
 }

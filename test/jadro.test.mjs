@@ -41,3 +41,11 @@ test('podobná kniha: přechýlený autor, předpona série, jiný díl', () => 
   assert.equal(J.podobna(kn, { nazev: 'Kletba krve a kamene', autor: 'K. A. Tucker' }), kn[3]);
   assert.equal(J.podobna(kn, { nazev: 'Berserk 9', autor: 'Kentaró Miura', serie: 'Berserk', dil: '9' }), null);
 });
+
+test('abeceda po česku: Č za C, Ch za H, čísla dílů podle velikosti', () => {
+  const s = ['Hra', 'Čas', 'Chrám', 'Berserk 10', 'Cesta', 'Berserk 2', 'Ink', 'Émile', '…Zlo'].sort(J.cs);
+  assert.deepEqual(s, ['Berserk 2', 'Berserk 10', 'Cesta', 'Čas', 'Émile', 'Hra', 'Chrám', 'Ink', '…Zlo']);
+  assert.deepEqual(s.map(J.pismeno), ['B', 'B', 'C', 'Č', 'E', 'H', 'Ch', 'I', 'Z']);
+  assert.equal(J.pismeno('1984'), '#');
+  assert.equal(J.klicAutora('K. A. Tuckerová'), J.klicAutora('K. A. Tucker'));
+});

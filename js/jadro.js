@@ -11,6 +11,10 @@ export const VLASTNICTVI = ['Koupeno', 'Koupit', 'Čeká na dodání', 'Půjčen
 export const ZANRY = ['Romantasy', 'Fantasy', 'Dark romance', 'Romance', 'Manga', 'Komixy', 'Thriller', 'Sci-fi', 'Horor', 'Román', 'Gamebook', 'Ostatní'];
 export const FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
 
+// Jedna kniha může být doma ve víc formátech, uložená jako „Kniha, Audiokniha“.
+export const spojFormaty = (f) => FORMATY.filter((x) => f.includes(x)).join(', ');
+export const formaty = (b) => (b.format ? b.format.split(', ') : ['Kniha']);
+
 const DOMA = new Set(['Koupeno', 'Dostal']);
 export const jeDoma = (b) => DOMA.has(b.vlast);
 
@@ -113,6 +117,22 @@ export function dalsiDil(s, p) {
   return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && b.vlast !== 'Nevydáno') || null;
 }
 
+// ---- Abeceda ----
+const abeceda = new Intl.Collator('cs', { numeric: true });
+const zacatek = (s) => String(s ?? '').replace(/^[^\p{L}\p{N}]+/u, '');
+export const cs = (a, b) => abeceda.compare(zacatek(a), zacatek(b));
+export function pismeno(s) {
+  const z = zacatek(s).toUpperCase();
+  if (!z) return '#';
+  if (z.startsWith('CH')) return 'Ch';
+  if ('ČŘŠŽ'.includes(z[0])) return z[0];
+  const p = z[0].normalize('NFD')[0];
+  return /[A-Z]/.test(p) ? p : '#';
+}
+export const prijmeni = (a) => String(a || '').trim().split(/\s+/).pop();
+// „K. A. Tuckerová“ a „K. A. Tucker“ jsou ve filtru jeden autor.
+export const klicAutora = (a) => kmeny(a || '').join(' ') || bezDiakritiky(a);
+
 // ---- Hledání ----
 export function shoda(b, dotaz) {
   const q = bezDiakritiky(dotaz);
@@ -136,7 +156,8 @@ export function podobna(knihy, u) {
   if (!n) return null;
   let nej = null, skore = 0;
   for (const b of knihy) {
-    if (b.isbn && u.isbn && normIsbn(b.isbn) !== normIsbn(u.isbn)) continue;
+    // Jiné ISBN může být jen jiné vydání téže knihy, pak ale musí název nebo díl sedět přesně.
+    const jineIsbn = b.isbn && u.isbn && normIsbn(b.isbn) !== normIsbn(u.isbn);
     const bn = bezDiakritiky(b.nazev), bd = cisloDilu(b.dil);
     const stejnyAutor = !prijm.length || !b.autor || kmeny(b.autor).some((k) => prijm.includes(k));
     if (!stejnyAutor) continue;
@@ -145,6 +166,7 @@ export function podobna(knihy, u) {
     if (bn === n) s = 10;
     else if (dil !== null && bd === dil && klicSerie(b.serie) && (klicSerie(b.serie) === klicSerie(u.serie) || n.startsWith(klicSerie(b.serie)))) s = 9;
     else if (bn.length > 4 && n.length > 4 && cislaSedi(bn, n) && (bn.endsWith(' ' + n) || n.endsWith(' ' + bn) || bn.startsWith(n + ' ') || n.startsWith(bn + ' '))) s = 6;
+    if (jineIsbn && s < 9) continue;
     if (s && dil !== null && bd === dil) s += 1;
     if (s > skore) { skore = s; nej = b; }
   }
