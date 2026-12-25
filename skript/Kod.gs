@@ -18,14 +18,19 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Knihovna').addItem('Odkaz do telefonu', 'ukazOdkaz').addToUi();
 }
 function ukazOdkaz() {
-  var url = ScriptApp.getService().getUrl();
-  var html = url
-    ? '<p style="font:15px sans-serif">Otevři v telefonu a pošli i druhému. Kdo odkaz má, uvidí knihovnu.</p><textarea style="width:100%;height:150px" onclick="this.select()">' + odkaz_(url) + '</textarea>'
-    : '<p style="font:15px sans-serif">Skript ještě není nasazený jako webová aplikace.</p>';
-  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(260), 'Knihovna');
+  var ui = SpreadsheetApp.getUi(), p = PropertiesService.getScriptProperties(), url = p.getProperty('url');
+  if (!url) {
+    var o = ui.prompt('Knihovna', 'Vlož adresu webové aplikace, kterou Google ukázal po nasazení (končí na /exec):', ui.ButtonSet.OK_CANCEL);
+    if (o.getSelectedButton() !== ui.Button.OK) return;
+    url = o.getResponseText().trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) { ui.alert('Tohle není adresa webové aplikace. Musí začínat https://script.google.com/macros/s/ a končit /exec.'); return; }
+    p.setProperty('url', url);
+  }
+  var html = '<p style="font:15px sans-serif">Otevři v telefonu i v počítači a pošli i druhému. Kdo odkaz má, uvidí celou knihovnu.</p><textarea style="width:100%;height:150px" onclick="this.select()">' + odkaz_(url) + '</textarea>';
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(260), 'Knihovna');
 }
 function odkaz_(url) {
-  return ADRESA_APPKY + '#klic=' + encodeURIComponent(Utilities.base64Encode(JSON.stringify([url.replace(/\/dev$/, '/exec'), klic_()])));
+  return ADRESA_APPKY + '#klic=' + encodeURIComponent(Utilities.base64Encode(JSON.stringify([url, klic_()])));
 }
 function klic_() {
   var p = PropertiesService.getScriptProperties(), k = p.getProperty('klic');
