@@ -219,3 +219,12 @@ test('hledání nové knihy vrátí knihy, série a autory a nic nezapíše', ()
   assert.ok(s.post({ akce: 'detail', klic, cesta: '//evil.cz' }).chyba); assert.ok(s.post({ akce: 'hledej', klic: 'x', q: 'Řada' }).chyba);
   assert.equal(JSON.stringify(Object.values(s.sheets).map((l) => l.h)), pred);
 });
+
+test('štítky: podrobné žánry a štítky bez obecných, doplní se i starší knize', () => {
+  const html = `<script type="application/ld+json">{"@type":"Book","name":"X","isbn":"","genre":["Literatura světová","Romány","Fantasy"],"url":"https://www.databazeknih.cz/prehled-knihy/x-1"}</script><a class="tag" href='/stitky/a-1' title='magie, kouzla'>magie, kouzla</a><a class="tag" href='/stitky/b-1' title='fantasy'>fantasy</a>`;
+  const s = spustSkript({ Katalog: [HL, ['A B', 'X', '-', '', 'Fantasy', 'Kniha', 'Koupeno', '', 'TBR', '', 'TBR', '', '', '', '']] }, { fetch: (u) => odp(u.endsWith('/prehled-knihy/x-1') ? html : '') }), klic = s.klic();
+  const f = (z = []) => s.post({ akce: 'sync', klic, od: 0, zmeny: z }).knihy[0];
+  f([{ id: f().id, f: { dk: ['https://www.databazeknih.cz/prehled-knihy/x-1', 5] } }]);
+  s.post({ akce: 'dohledej', klic });
+  assert.equal(f().f.tagy, 'Romány; Fantasy; magie, kouzla');
+});

@@ -563,6 +563,11 @@ function dohledejObalky_(vydani) {
     dal[z.id] = dnes;
     if (u) zmeny.push({ id: z.id, f: k ? { obalka: [u, ted], dk: [k.dk, ted] } : { obalka: [u, ted] } });
   });
+  // Knihy bez štítků si je po troškách doplní.
+  vse.filter(function (z) { return z.f.tagy === undefined && CESKA.test(z.f.dk || ''); }).slice(0, 10).forEach(function (z) {
+    var k = rozeberDK_(stranka_(z.f.dk));
+    if (k) zmeny.push({ id: z.id, f: { tagy: [k.tagy, ted] } });
+  });
   var v = novaVydani_(vse, Math.min(vydani || 15, 60));
   zmeny = zmeny.concat(v.zmeny);
   if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
@@ -584,8 +589,16 @@ function rozeberDK_(t, isbn) {
   return {
     isbnKnihy: isbn_(k.isbn), nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
     serie: nazev ? cisty_(nazev[1]) : '', dil: dil ? dil[1].replace(',', '.') : '', zanr: zanr_([].concat(k.genre || []).join(' ')),
-    anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || ''
+    anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || '', tagy: tagy_(k.genre, t)
   };
+}
+// Podrobnější žánry a štítky, na kartě se ukazují pod hlavním žánrem. Štítek může obsahovat čárku, proto středník.
+function tagy_(zanry, t) {
+  var v = [], bylo = {}, m, re = /<a class="tag" href='\/stitky\/[^']*' title='([^']*)'/g;
+  var dej = function (x) { x = cisty_(x).replace(/;/g, ','); var h = holy_(x); if (h && !bylo[h] && !/^literatura /.test(h)) { bylo[h] = true; v.push(x); } };
+  [].concat(zanry || []).forEach(dej);
+  while ((m = re.exec(t)) && v.length < 9) dej(m[1]);
+  return v.slice(0, 9).join('; ');
 }
 function zGoogleBooks_(isbn) {
   try {

@@ -51,6 +51,11 @@ const formaty = J.formaty;
 const format = (b) => formaty(b).map((f) => `<span class="fmt">${FMT[f]?.[1] || I.kniha}${e(fmt(f))}</span>`).join('');
 const nemam = (b) => !J.jeDoma(b) && b.vlast !== 'Půjčeno';
 const STUHY = { Koupit: 'Koupit', 'Čeká na dodání': 'Na cestě', 'Čeká na vydání': 'Vyjde', Nevydáno: 'Nevyšlo', Půjčeno: 'Půjčeno' };
+// Hlavní žánr a podrobnější štítky z Databáze knih. V knihovně ukážou podobné knihy.
+const tagy = (b, odkazy) => {
+  const z = b.zanr || 'Ostatní', dalsi = J.tagy(b), tag = (t, h, tr = '') => (odkazy ? `<a class="tag ${tr}" href="#/hledat?${h}">${e(t)}</a>` : `<span class="tag ${tr}">${e(t)}</span>`);
+  return tag(z, `zanr=${encodeURIComponent(z)}`, 'hlavni') + dalsi.map((t) => tag(t, `q=${encodeURIComponent(t)}`)).join('');
+};
 // Krátký popis, když kniha není prostě doma.
 function stitek(b) {
   const t = J.zapujcena(b) ? `Zapůjčeno${b.komu ? `: ${b.komu}` : ''}` : b.vlast === 'Čeká na vydání' && b.vyjde ? `Vyjde ${vyjde(b)}` : nemam(b) || b.vlast === 'Půjčeno' ? b.vlast : '';
@@ -322,8 +327,9 @@ function strKniha(id) {
   const b = D.kniha(id);
   if (!b) return `<div class="desky"><button class="zavri" data-akce="zavrit" aria-label="Zavřít">${I.zpet}</button><div class="prazdno" style="padding-top:120px"><p>Tahle kniha v knihovně není.</p></div></div>`;
   const s = J.serie(D.seznam()).get(J.klicSerie(b.serie)), p = ja();
-  const meta = `<div class="meta">${s ? `<a href="#/rada/${encodeURIComponent(s.klic)}">${e(b.serie)}${b.dil ? `, ${e(b.dil)}. díl` : ''}</a>` : ''}<span>${e(b.zanr)}</span>${format(b)}${J.kc(b.cena) ? `<span>${J.kc(b.cena)} Kč</span>` : ''}</div>`;
+  const meta = `<div class="meta">${s ? `<a href="#/rada/${encodeURIComponent(s.klic)}">${e(b.serie)}${b.dil ? `, ${e(b.dil)}. díl` : ''}</a>` : ''}${format(b)}${J.kc(b.cena) ? `<span>${J.kc(b.cena)} Kč</span>` : ''}</div>`;
   return `<div class="desky">${zahlavi(b, b.nazev, meta)}
+    <div class="cast tagy" aria-label="Žánr a štítky">${tagy(b, true)}</div>
     <div class="cast"><h2>Moje čtení</h2>
       <div class="cipy">${STAVY.map((v) => cip(v, b[LIDE[p].stav] === v, `stav:${e(id)}:${LIDE[p].stav}:${v}`, barva(v))).join('')}</div>
       ${b[LIDE[p].stav] === 'Přečteno' ? `<label class="udaj">Přečteno dne<input type="date" max="${J.naIso(J.dnes())}" value="${J.naIso(b[LIDE[p].datum])}" data-pole="${e(id)}:${LIDE[p].datum}"></label>` : ''}</div>
@@ -399,7 +405,7 @@ let navrh = null; // { u: údaje, krok: 'otazka' | 'zarazeni', vlast, stav, form
 const novyNavrh = (u) => { navrh = { u, krok: 'otazka', vlast: '', stav: 'TBR', formaty: ['Kniha'], vyjde: '' }; };
 function strNavrh(veSkenu) {
   const { u, krok } = navrh, src = u.nahled || u.obalka;
-  const hlava = `<div class="hlava">${src ? `<span class="obal"><img src="${e(src)}" alt=""></span>` : obal({ id: '', nazev: u.nazev, autor: u.autor || '', zanr: u.zanr })}<div><h2>${e(u.nazev)}</h2><p class="meta">${e(u.autor)}${popisDilu(u)}</p><p class="meta">${e([u.zanr, u.rok].filter(Boolean).join(', '))}</p></div></div>`;
+  const hlava = `<div class="hlava">${src ? `<span class="obal"><img src="${e(src)}" alt=""></span>` : obal({ id: '', nazev: u.nazev, autor: u.autor || '', zanr: u.zanr })}<div><h2>${e(u.nazev)}</h2><p class="meta">${e(u.autor)}${popisDilu(u)}</p><p class="meta">${e(u.rok || '')}</p></div></div><div class="cast tagy">${tagy(u)}</div>`;
   if (krok === 'otazka') {
     return `<p class="hlaska">Tuhle v knihovně nemáte</p>${hlava}${u.anot ? `<p class="anot krat" data-akce="rozbal">${e(u.anot)}</p>` : ''}
       <p class="info">Zatím se nic nezapsalo.${u.isbn ? ` ISBN ${e(u.isbn)}.` : ''}${u.dk ? ` <a href="${e(u.dk)}" target="_blank" rel="noopener">Databáze knih</a>` : ''}</p>
@@ -529,7 +535,7 @@ async function dohledej(isbn) {
   } catch { vypadek = true; }
   return vypadek ? { offline: true, chyba: 'Dohledání teď nefunguje.' } : { chyba: 'Tuhle knihu katalogy podle kódu neznají.' };
 }
-const cista = (u) => Object.fromEntries(['nazev', 'autor', 'serie', 'dil', 'zanr', 'anot', 'isbn', 'obalka', 'dk'].filter((p) => u[p]).map((p) => [p, u[p]]));
+const cista = (u) => Object.fromEntries(['nazev', 'autor', 'serie', 'dil', 'zanr', 'anot', 'isbn', 'obalka', 'dk', 'tagy'].filter((p) => u[p]).map((p) => [p, u[p]]));
 // Známou knihu doplní jen tam, kde údaj chybí.
 const doplnky = (b, u) => Object.fromEntries(Object.entries(cista(u)).filter(([p]) => !b[p]));
 

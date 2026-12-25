@@ -145,6 +145,9 @@ export function dalsiDil(s, p) {
   return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && !nevyslo(b)) || null;
 }
 
+// Podrobnější žánry a štítky bez toho, co už říká hlavní žánr.
+export const tagy = (b) => String(b.tagy || '').split(';').map((x) => x.trim()).filter((x) => x && bezDiakritiky(x) !== bezDiakritiky(b.zanr));
+
 // ---- Abeceda ----
 const abeceda = new Intl.Collator('cs', { numeric: true });
 const zacatek = (s) => String(s ?? '').replace(/^[^\p{L}\p{N}]+/u, '');
@@ -168,7 +171,7 @@ export function shoda(b, dotaz) {
   const isbn = String(dotaz).replace(/[^0-9]/g, '');
   if (isbn.length >= 6 && normCislice(b.isbn).includes(isbn)) return 100;
   const nazev = bezDiakritiky(b.nazev), autor = bezDiakritiky(b.autor), rada = bezDiakritiky(b.serie);
-  const vse = `${nazev} ${autor} ${rada} ${bezDiakritiky(b.dil)} ${bezDiakritiky(b.zanr)}`;
+  const vse = `${nazev} ${autor} ${rada} ${bezDiakritiky(b.dil)} ${bezDiakritiky(b.zanr)} ${bezDiakritiky(b.tagy)}`;
   if (!q.split(' ').every((w) => vse.includes(w))) return 0;
   if (nazev.startsWith(q)) return 50;
   if (nazev.includes(q)) return 40;
