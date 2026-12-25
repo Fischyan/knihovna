@@ -230,6 +230,11 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .nalez .hlaska{padding:0 var(--okraj);font-weight:700;font-size:17px}
 .nalez .dvoj{padding:0 var(--okraj)}
 .nalez .dvoj .tlac{flex:1 1 auto}
+.nalez>.udaj{padding:0 var(--okraj);margin:0}
+.ulozit{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));z-index:2;display:flex;gap:10px;padding:12px var(--okraj) calc(12px + env(safe-area-inset-bottom));background:var(--noc);border-block:1px solid var(--cara)}
+.ulozit .tlac{flex:1 1 auto;padding-inline:10px}
+.volny .ulozit{bottom:0}
+body:has(.sken-ob) #toast{bottom:auto;top:calc(env(safe-area-inset-top) + 14px)}
 .toci{width:34px;height:34px;border-radius:50%;border:3px solid var(--cara);border-top-color:var(--cerv);animation:toc .8s linear infinite;margin:20px auto}
 @keyframes toc{to{transform:rotate(1turn)}}
 
@@ -242,15 +247,19 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .nast section{display:grid;gap:10px}
 .nast h2{font:700 17px/1.3 Figtree,sans-serif;letter-spacing:0}
 .nast p{color:var(--tlum)}
-.cisla{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.cisla a{background:var(--deska);border-radius:8px;padding:14px 12px;text-decoration:none;border-left:3px solid var(--b,#fff)}
-.cisla a:hover{background:var(--deska2)}.cisla small{display:block;color:var(--tlum);font-size:12px;margin-top:4px}
-.stat .cisla{grid-template-columns:repeat(2,1fr)}.stat .cisla.jedno{grid-template-columns:1fr}.stat .jedno b{font-size:64px}
-.stat .cisla b{color:var(--b,#fff)}
-.stat{display:grid;gap:28px;padding:0 var(--okraj);max-width:900px}.stat section{display:grid;gap:10px}
-.stat h2{font:700 17px/1.3 Figtree,sans-serif;letter-spacing:0}.stat h2 small,.stat p{color:var(--tlum);font-weight:400;font-size:14px}
-.roky{display:grid;gap:8px}.roky div{display:grid;grid-template-columns:44px 1fr 34px;gap:10px;align-items:center;font-variant-numeric:tabular-nums}
-.roky i{display:block;height:14px;border-radius:3px;background:#5fd068}.roky b{text-align:right}
+/* Přehled: stěna obálek a počty jako řady knih */
+.tip.zed{min-height:min(62dvh,480px)}
+.zed .pozadi{display:grid;grid-template-columns:repeat(5,1fr);grid-auto-rows:calc((100vw + 48px)/5*1.5);gap:8px;align-content:start;inset:-60px -40px;transform:rotate(-7deg) scale(1.12)}
+.zed .pozadi .obal{height:auto;border-radius:5px;filter:none;transform:none}
+.zed .pozadi .obal i,.zed .pozadi .obal b{display:block}
+.zed::after{background:linear-gradient(#0f0d0ea6,#0f0d0e66 35%,#0f0d0ed9 72%,var(--noc) 97%)}
+.zed h1{font-size:clamp(46px,14vw,88px);max-width:none}.zed h1 b{font-weight:400;color:var(--cerv);font-size:1.5em;line-height:.8}
+.pocty h2 a{margin:0;padding:6px 0;font:inherit;color:inherit}
+.pocty h2 b{font:400 38px/1 Bebas,sans-serif;color:var(--b);margin-right:9px;vertical-align:-3px}
+.pocty h2 small{color:var(--tlum);font-weight:400;font-size:14px;margin-left:4px}
+.rok{display:grid;grid-template-columns:auto var(--karta);align-items:end;flex:none;margin-right:10px;scroll-snap-align:start}
+.rok>b{font:400 calc(var(--karta)*1.25)/.74 Bebas,sans-serif;color:var(--noc);-webkit-text-stroke:3px #8b7f80;paint-order:stroke;margin-right:4px;padding-left:4px}
+.rok>span{grid-column:2;font-weight:700;padding-top:6px}
 .souhrn{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:6px var(--okraj) 18px;padding:12px 14px;background:var(--deska);border-radius:8px;text-decoration:none;font-size:14px;max-width:640px}
 .souhrn b{color:var(--b,#fff)}.souhrn svg{width:18px;height:18px;margin-left:auto;color:var(--tlum)}
 .tlac.pridat{margin:10px var(--okraj) 4px}
@@ -258,15 +267,14 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .najit{display:flex;gap:8px;padding:6px var(--okraj) 10px}.najit input{flex:1;min-width:0;height:48px;border-radius:6px;border:0;background:#fff;color:#151213;padding:0 14px;font-size:17px}
 .nalez.volny{margin:0;padding-top:76px;max-height:none;width:auto;animation:none;background:none}
 .nalez .anot{padding:0 var(--okraj)}.nalez .cast{padding-block:0}.nalez .rychle{padding:0 var(--okraj)}
-.cisla b{display:block;font:400 36px/1 Bebas,sans-serif}
-.cisla span{color:var(--tlum);font-size:13px;line-height:1.3;display:block}
 
 @media (min-width:760px){
   :root{--okraj:40px;--karta:158px;--dole:0px}
-  .spod{display:none}.vrch nav{display:flex}.stat .cisla{grid-template-columns:repeat(4,1fr)}.vrch .vpravo [href='#/prehled']{display:none}
+  .spod{display:none}.vrch nav{display:flex}.vrch .vpravo [href='#/prehled']{display:none}
   .tip .vnitrek{grid-template-columns:auto minmax(0,1fr);justify-items:start;text-align:left;column-gap:40px;padding-bottom:30px;align-items:end}
   .tip .obal.velky{width:230px;grid-row:1/9}
   .tip .dvoj{justify-content:start}
+  .zed .vnitrek{grid-template-columns:1fr}.zed .pozadi{grid-template-columns:repeat(9,1fr);grid-auto-rows:calc((100vw + 16px)/9*1.5)}
   .mriz{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px 12px}
   #list{padding:32px 0}.desky{border-radius:12px;min-height:0;overflow:clip}
   .zahlavi{grid-template-columns:190px 1fr;gap:28px}

@@ -278,17 +278,30 @@ function koupit() {
 const popisDilu = (b) => (b.serie ? `, ${e(b.serie)}${b.dil && b.dil !== '0' ? ` ${e(b.dil)}` : ''}` : '');
 
 // Čtení vždy jen za zvolený profil, vlastnictví je společné.
-const dlazdice = (n, text, odkaz, trida = '', pod = '') => `<a href="#/hledat?${odkaz}" class="${trida}"><b>${n}</b><span>${text}</span>${pod ? `<small>${pod}</small>` : ''}</a>`;
+const pas = (obsah) => `<div class="obalpas"><button class="sipka vlevo" data-akce="posun:-1" tabindex="-1" aria-hidden="true">${I.vlevo}</button><div class="pas">${obsah}</div><button class="sipka vpravo" data-akce="posun:1" tabindex="-1" aria-hidden="true">${I.vpravo}</button></div>`;
+const pocetRada = (n, text, trida, odkaz, polozky, pod = '') => (n ? `<section class="rada pocty ${trida}"><header><h2><a href="#/hledat?${odkaz}"><b>${n}</b>${text}</a>${pod ? ` <small>${pod}</small>` : ''}</h2><a href="#/hledat?${odkaz}" aria-label="Všechny: ${text}">Všechny</a></header>${pas(kresli(polozky.slice(0, 24)))}</section>` : '');
 function prehled() {
-  const p = J.prehled(D.seznam(), ja());
-  const stav = (s, text, pod) => dlazdice(p.stav[s], text, `stav=${s}`, barva(s), pod);
-  const vlast = (v, text = v) => (p.vlast[v] ? dlazdice(p.vlast[v], text, `vlast=${v}`, barva(v)) : '');
-  const nej = Math.max(1, ...p.roky.map((r) => r[1]));
-  return ram('prehled', `<h1 class="nadpis">Přehled</h1><div class="stat">
-    <section><div class="cisla jedno">${dlazdice(p.doma, 'knih máme doma celkem', 'vlast=doma')}</div></section>
-    <section><h2>Moje čtení <small>${LIDE[ja()].jmeno}</small></h2><div class="cisla">${stav('Přečteno', 'přečteno', p.letos ? `letos ${p.letos}` : '')}${stav('Rozečteno', 'právě čtu')}${stav('TBR', 'v TBR', `${p.tbrDoma} z toho doma`)}${stav('Odloženo', 'odloženo')}</div></section>
-    ${p.roky.length ? `<section><h2>Přečteno podle roků</h2><div class="roky">${p.roky.map(([r, n]) => `<div><span>${r}</span><i style="width:${(n / nej) * 100}%"></i><b>${n}</b></div>`).join('')}</div>${p.bezData ? `<p>U ${knih2(p.bezData)} datum přečtení chybí. Doplníš ho na kartě knihy.</p>` : ''}</section>` : ''}
-    <section><h2>Naše poličky</h2><div class="cisla">${vlast('Koupit', 'koupit')}${vlast('Čeká na vydání', 'čeká na vydání')}${vlast('Nevydáno', 'nevydáno')}${vlast('Zapůjčeno', 'zapůjčeno')}</div></section></div>`);
+  const k = D.seznam();
+  if (!k.length) return ram('prehled', prazdnaKnihovna());
+  const p = J.prehled(k, ja()), { stav, datum, jmeno } = LIDE[ja()], rady = J.serie(k), den = (b) => J.naIso(b[datum]) || '';
+  const doma = k.filter((b) => !nemam(b)), sObalkou = promichej(doma.filter((b) => D.obalka(b.id)));
+  const zed = (sObalkou.length > 11 ? sObalkou : promichej(doma)).slice(0, 27);
+  const mam = (s) => k.filter((b) => b[stav] === s), jedna = (m) => m.map((b) => ({ b }));
+  const prectene = mam('Přečteno').sort((a, b) => den(b).localeCompare(den(a))), tbr = mam('TBR');
+  const cteni = (s, text, polozky, pod) => pocetRada(p.stav[s], text, barva(s), `stav=${encodeURIComponent(s)}`, polozky, pod);
+  const police = (v, text, polozky = jedna(k.filter((b) => b.vlast === v))) => pocetRada(p.vlast[v], text, barva(v), `vlast=${encodeURIComponent(v)}`, polozky);
+  const roky = p.roky.map(([r, n]) => { const b = prectene.find((x) => den(x).startsWith(r)); return `<div class="rok"><b>${n}</b>${b ? karta(b) : ''}<span>${r}</span></div>`; }).join('');
+  return ram('prehled', `<section class="tip zed"><div class="pozadi" aria-hidden="true">${zed.map((b) => obal(b)).join('')}</div><div class="vnitrek"><span class="duvod">Přehled knihovny</span><h1><b>${p.doma}</b> ${pocet(p.doma, 'kniha', 'knihy', 'knih').split(' ')[1]} doma</h1>
+      <p>${jmeno}: přečteno ${p.stav.Přečteno}${p.letos ? `, z toho letos ${p.letos}` : ''}</p><div class="dvoj"><a class="tlac bila" href="#/hledat?vlast=doma">${I.seznam}Projít knihy</a></div></div></section>
+    ${cteni('Rozečteno', 'Právě čtu', jedna(mam('Rozečteno')))}
+    ${cteni('Přečteno', 'Přečteno', jedna(prectene), p.letos ? `letos ${p.letos}` : '')}
+    ${roky ? `<section class="rada"><header><h2>Přečteno po letech</h2></header>${pas(roky)}${p.bezData ? `<p class="info">U ${knih2(p.bezData)} datum přečtení chybí. Doplníš ho na kartě knihy.</p>` : ''}</section>` : ''}
+    ${cteni('TBR', 'V TBR', sloz([...promichej(tbr.filter((b) => !nemam(b))), ...tbr.filter(nemam)], rady), `${p.tbrDoma} z toho doma`)}
+    ${cteni('Odloženo', 'Odloženo', jedna(mam('Odloženo')))}
+    ${police('Zapůjčeno', 'Zapůjčeno', jedna(k.filter(J.zapujcena)))}
+    ${police('Koupit', 'Koupit', sloz(k.filter((b) => b.vlast === 'Koupit'), rady))}
+    ${police('Čeká na vydání', 'Čeká na vydání', jedna(brzy()))}
+    ${police('Nevydáno', 'Nevydáno')}`, 'domu');
 }
 
 function nastaveni() {
@@ -308,9 +321,10 @@ function nastaveni() {
 const mujStav = (b) => `<span class="stavek ${barva(b[LIDE[ja()].stav])}">${e(b[LIDE[ja()].stav])}</span>`;
 const dily = (s, id, rychle) => s.dily.map((b) => `<div class="dil" ${b.id === id ? 'aria-current="true"' : ''}><a href="#/kniha/${e(b.id)}"><span class="cis">${e(b.dil || '')}</span>${obal(b)}<div><h3>${e(b.nazev)}</h3><small>${format(b)}${rychle && !J.zapujcena(b) && !b.vyjde ? '' : stitek(b)}${rychle && ['TBR', 'Přečteno'].includes(b[LIDE[ja()].stav]) ? '' : mujStav(b)}${rychle && b[LIDE[ja()].stav] === 'Přečteno' && b[LIDE[ja()].datum] ? `<span>${e(b[LIDE[ja()].datum])}</span>` : ''}</small></div></a>${rychle ? tlacitka(b) : ''}</div>`).join('');
 // Rychlé změny přímo v přehledu série, bez otevírání jednotlivých dílů.
-const tlacitka = (b) => {
+const poleData = (b, p = LIDE[ja()]) => (b[p.stav] === 'Přečteno' ? `<label class="udaj">Přečteno dne<input type="date" max="${J.naIso(J.dnes())}" value="${J.naIso(b[p.datum])}" data-pole="${e(b.id)}:${p.datum}"></label>` : '');
+const tlacitka = (b, stavy = ['TBR', 'Přečteno']) => {
   const p = LIDE[ja()].stav;
-  return `<div class="rychle"><div>${['TBR', 'Přečteno'].map((v) => cip(v, b[p] === v, `stav:${b.id}:${p}:${v}`, `maly ${barva(v)}`)).join('')}</div><div>${VLASTNICTVI.map((v) => cip(v, b.vlast === v, `vlast:${b.id}:${v}`, `maly ${barva(v)}`)).join('')}</div></div>`;
+  return `<div class="rychle"><div>${stavy.map((v) => cip(v, b[p] === v, `stav:${b.id}:${p}:${v}`, `maly ${barva(v)}`)).join('')}</div><div>${VLASTNICTVI.map((v) => cip(v, b.vlast === v, `vlast:${b.id}:${v}`, `maly ${barva(v)}`)).join('')}</div></div>`;
 };
 // Co by hromadné tlačítko v sérii změnilo. Přečtené a rozečtené díly „Zbytek do TBR“ nechá být, nevydané se přeskočí.
 const HROMADNE = {
@@ -337,7 +351,7 @@ function strKniha(id) {
     <div class="cast tagy" aria-label="Žánr a štítky">${tagy(b, true)}</div>
     <div class="cast"><h2>Moje čtení</h2>
       <div class="cipy">${STAVY.map((v) => cip(v, b[LIDE[p].stav] === v, `stav:${e(id)}:${LIDE[p].stav}:${v}`, barva(v))).join('')}</div>
-      ${b[LIDE[p].stav] === 'Přečteno' ? `<label class="udaj">Přečteno dne<input type="date" max="${J.naIso(J.dnes())}" value="${J.naIso(b[LIDE[p].datum])}" data-pole="${e(id)}:${LIDE[p].datum}"></label>` : ''}</div>
+      ${poleData(b)}</div>
     <div class="cast"><h2>Vlastnictví</h2><div class="cipy">${[...new Set([...VLASTNICTVI, b.vlast])].filter(Boolean).map((v) => cip(v, b.vlast === v, `vlast:${e(id)}:${v}`, barva(v))).join('')}</div>
       ${b.vlast === 'Čeká na vydání' ? `<label class="udaj">Vyjde<input type="date" value="${e(b.vyjde)}" data-pole="${e(id)}:vyjde"></label>` : ''}
       ${J.jeDoma(b) ? `<label class="udaj zaskrt b-zapujceno"><input type="checkbox" data-zapujc="${e(id)}" ${b.zapujc ? 'checked' : ''}>Zapůjčeno</label>${b.zapujc ? `<label class="udaj">Zapůjčeno komu<input value="${e(b.komu)}" placeholder="Jméno" maxlength="80" autocomplete="off" data-pole="${e(id)}:komu"></label>` : ''}` : ''}</div>
@@ -397,31 +411,35 @@ function strSken() {
     const b = D.kniha(s.kniha);
     const veta = s.otazka ? 'Je to tahle kniha z vaší knihovny?' : nemam(b) ? `V knihovně je jako „${b.vlast}“` : 'Tuhle už máte';
     v = `<p class="hlaska">${e(veta)}</p><div class="hlava">${obal(b)}<div><h2>${e(b.nazev)}</h2><p class="meta">${e(b.autor)}${popisDilu(b)}</p><p class="meta">${format(b)}${mujStav(b)}${stitek(b)}</p></div></div>
-      ${s.otazka ? '' : tlacitka(b)}
+      ${s.otazka ? '' : `${tlacitka(b, ['TBR', 'Rozečteno', 'Přečteno'])}${poleData(b)}`}
       <div class="dvoj">${s.otazka ? `<button class="tlac cerv" data-akce="sken-ano">Ano, je to ona</button><button class="tlac" data-akce="sken-jina">Ne, je to jiná</button>`
       : `<button class="tlac bila" data-akce="sken-otevri">Otevřít kartu</button><button class="tlac" data-akce="sken-dal">Skenovat další</button>`}</div>`;
-  } else if (s.udaje) v = strNavrh(true);
+  } else if (s.udaje) v = strNavrh();
   else {
     v = `<p class="hlaska">${e(s.chyba)}</p><p class="info" style="padding-bottom:0">ISBN ${e(s.isbn)}. Do knihovny se nic nezapsalo.</p><div class="dvoj">${s.offline ? '<button class="tlac cerv" data-akce="sken-odloz">Nechat si kód na později</button>' : ''}<a class="tlac ${s.offline ? '' : 'cerv'}" href="#/najit">Hledat podle názvu</a><button class="tlac" data-akce="navrh-uprav">Zapsat ručně</button><button class="tlac" data-akce="sken-dal">Skenovat další</button></div>`;
   }
   return `${vrch}<div class="nalez">${v}</div>`;
 }
 // ---- Nalezená kniha, která v knihovně není. Dokud člověk nepotvrdí zařazení, nikam se nezapisuje. ----
-let navrh = null; // { u: údaje, krok: 'otazka' | 'zarazeni', vlast, stav, formaty, vyjde }
-const novyNavrh = (u) => { navrh = { u, krok: 'otazka', vlast: '', stav: 'TBR', formaty: ['Kniha'], vyjde: '' }; };
-function strNavrh(veSkenu) {
-  const { u, krok } = navrh, src = u.nahled || u.obalka;
-  const hlava = `<div class="hlava">${src ? `<span class="obal"><img src="${e(src)}" alt=""></span>` : obal({ id: '', nazev: u.nazev, autor: u.autor || '', zanr: u.zanr })}<div><h2>${e(u.nazev)}</h2><p class="meta">${e(u.autor)}${popisDilu(u)}</p><p class="meta">${e(u.rok || '')}</p></div></div><div class="cast tagy">${tagy(u)}</div>`;
-  if (krok === 'otazka') {
-    return `<p class="hlaska">Tuhle v knihovně nemáte</p>${hlava}${u.anot ? `<p class="anot krat" data-akce="rozbal">${e(u.anot)}</p>` : ''}
-      <p class="info">Zatím se nic nezapsalo.${u.isbn ? ` ISBN ${e(u.isbn)}.` : ''}${u.dk ? ` <a href="${e(u.dk)}" target="_blank" rel="noopener">Databáze knih</a>` : ''}</p>
-      <div class="dvoj"><button class="tlac cerv" data-akce="navrh-ano">${I.plus}Přidat do knihovny</button><button class="tlac" data-akce="navrh-ne">Nepřidávat</button></div>`;
-  }
-  const volba = (nadpis, pole, m, text = (v) => v) => `<div class="cast"><h2>${nadpis}</h2><div class="cipy">${m.map((v) => cip(text(v), [].concat(navrh[pole]).includes(v), `navrh:${pole}:${v}`, pole === 'formaty' ? 'maly' : barva(v))).join('')}</div></div>`;
-  return `<p class="hlaska">Jak ji zařadit?</p>${hlava}${volba('Vlastnictví', 'vlast', VLASTNICTVI)}
-    ${navrh.vlast === 'Čeká na vydání' ? `<div class="cast"><label class="udaj">Vyjde<input type="date" id="navrh-vyjde" value="${e(navrh.vyjde)}"></label></div>` : ''}
-    ${volba('Moje čtení', 'stav', STAVY)}${volba('Formát', 'formaty', FORMATY, fmt)}
-    <div class="dvoj"><button class="tlac cerv" data-akce="navrh-uloz" ${navrh.vlast ? '' : 'disabled'}>${navrh.vlast ? 'Uložit do knihovny' : 'Vyber vlastnictví'}</button><button class="tlac" data-akce="navrh-uprav">Upravit údaje</button><button class="tlac" data-akce="navrh-ne">Nepřidávat</button></div>`;
+let navrh = null; // { u: údaje, vlast, stav, kdy: '' (neví se) | 'dnes' | 'jindy', datum, formaty, vyjde }
+let posledniVolba = null; // Při skenování celé poličky se další kniha předvyplní stejně jako předchozí uložená.
+const novyNavrh = (u) => { navrh = { u, vlast: '', stav: 'TBR', kdy: '', datum: '', formaty: ['Kniha'], vyjde: '', ...(sken && posledniVolba) }; };
+const datumNavrhu = (n) => (n.stav !== 'Přečteno' ? '' : n.kdy === 'dnes' ? J.dnes() : n.kdy === 'jindy' ? J.zIso(n.datum) : '');
+function strNavrh() {
+  const { u, vlast, stav } = navrh, src = u.nahled || u.obalka;
+  const hlava = `<div class="hlava">${src ? `<span class="obal"><img src="${e(src)}" alt=""></span>` : obal({ id: '', nazev: u.nazev, autor: u.autor || '', zanr: u.zanr })}<div><h2>${e(u.nazev)}</h2><p class="meta">${e(u.autor)}${popisDilu(u)}</p><p class="meta">${e(u.rok || '')}</p></div></div>`;
+  const volba = (nadpis, pole, m, text = (v) => v, trida = barva) => `<div class="cast"><h2>${nadpis}</h2><div class="cipy">${m.map((v) => cip(text(v), [].concat(navrh[pole]).includes(v), `navrh:${pole}:${v}`, trida(v))).join('')}</div></div>`;
+  const maly = () => 'maly';
+  return `<p class="hlaska">Tuhle v knihovně nemáte. Jak ji zařadit?</p>${hlava}${volba('Vlastnictví', 'vlast', VLASTNICTVI)}
+    ${vlast === 'Čeká na vydání' ? `<div class="cast"><label class="udaj">Vyjde<input type="date" id="navrh-vyjde" value="${e(navrh.vyjde)}"></label></div>` : ''}
+    ${volba('Moje čtení', 'stav', STAVY)}
+    ${stav === 'Přečteno' ? volba('Kdy přečteno', 'kdy', ['', 'dnes', 'jindy'], (v) => ({ '': 'Nevím', dnes: 'Dnes', jindy: 'Jiný den' })[v], maly) : ''}
+    ${stav === 'Přečteno' && navrh.kdy === 'jindy' ? `<div class="cast"><label class="udaj">Přečteno dne<input type="date" id="navrh-datum" max="${J.naIso(J.dnes())}" value="${e(navrh.datum)}"></label></div>` : ''}
+    <div class="ulozit"><button class="tlac cerv" data-akce="navrh-uloz" ${vlast ? '' : 'disabled'}>${vlast ? `Uložit: ${e(vlast)}, ${e(stav)}` : 'Vyber vlastnictví'}</button><button class="tlac" data-akce="navrh-ne">Nepřidávat</button></div>
+    ${volba('Formát', 'formaty', FORMATY, fmt, maly)}
+    ${u.anot ? `<p class="anot krat" data-akce="rozbal">${e(u.anot)}</p>` : ''}<div class="cast tagy">${tagy(u)}</div>
+    <p class="info">Dokud neuložíš, nic se nezapíše.${u.isbn ? ` ISBN ${e(u.isbn)}.` : ''}${u.dk ? ` <a href="${e(u.dk)}" target="_blank" rel="noopener">Databáze knih</a>` : ''}</p>
+    <div class="dvoj"><button class="tlac" data-akce="navrh-uprav">Upravit údaje</button></div>`;
 }
 const kresliNavrh = () => { if (sken) { const y = $('.nalez')?.scrollTop; kresliSken(); $('.nalez').style.animation = 'none'; $('.nalez').scrollTop = y; } else kresliVse(); };
 
@@ -593,7 +611,7 @@ function kresliVse(zachovej = true) {
   if (!zamek && otevrel) { [...app.querySelectorAll('a[href]')].find((x) => x.getAttribute('href') === otevrel)?.focus({ preventScroll: true }); otevrel = ''; }
   if (hlavni === 'sken') {
     if (!sken) { sken = { rezim: 'kamera', prirad: q.get('k') }; kresliSken(); }
-  } else if (sken) { sken = null; S.zastav(); $('.sken-ob')?.remove(); }
+  } else if (sken) { sken = null; posledniVolba = null; S.zastav(); $('.sken-ob')?.remove(); }
   const co = hlavni === 'kniha' ? () => strKniha(zb.join('/')) : hlavni === 'rada' ? () => strRada(zb.join('/')) : hlavni === 'najit' ? () => strNajit(zb.join('/')) : null;
   if (co && zachovej && !list.hidden && (document.activeElement?.dataset?.pole || (document.activeElement?.id === 'hq' && document.activeElement.value !== dotaz))) { /* rozepsané pole se nesmí přepsat */ } else if (co) {
     const y = zachovej && !list.hidden ? list.scrollTop : hlavni === 'najit' ? posuny[c] || 0 : 0;
@@ -612,7 +630,7 @@ function kresliVse(zachovej = true) {
   lista();
 }
 let otevrel = '';
-const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || zaklad !== 'domu');
+const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || !['domu', 'prehled'].includes(zaklad));
 addEventListener('scroll', lista, { passive: true });
 list.addEventListener('scroll', () => { const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
 addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; hloubka++; const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
@@ -653,7 +671,6 @@ const AKCE = {
   najit() { const q = filtr.q; if (q.trim().length > 1) hledejVenku(q); else { dotaz = ''; jdi('#/najit'); setTimeout(() => $('#hq')?.focus(), 60); } },
   znovu() { const k = cesta()[0].slice(6); if (nalezy.get(k)?.knihy.length) nacti(k, true); else nalezy.delete(k); kresliVse(); },
   'dalsi-nalezy'() { nacti(cesta()[0].slice(6), true); kresliVse(); },
-  'navrh-ano'() { navrh.krok = 'zarazeni'; kresliNavrh(); },
   'navrh-presto'() { navrh.presto = true; kresliNavrh(); },
   'navrh-ne'() { if (sken) { zapomen(sken.isbn); dalSken('Nic se nezapsalo'); } else { navrh = null; zavri(); } },
   navrh(pole, v) {
@@ -662,9 +679,11 @@ const AKCE = {
     return kresliNavrh();
   },
   async 'navrh-uloz'() {
-    const { u, vlast, stav, vyjde: kdy, formaty: f } = navrh, p = LIDE[ja()];
-    navrh.krok = 'ulozeno';
-    const id = await D.pridej({ ...cista(u), vlast, format: J.spojFormaty(f), [p.stav]: stav, ...(stav === 'Přečteno' ? { [p.datum]: J.dnes() } : {}), ...(vlast === 'Čeká na vydání' && kdy ? { vyjde: kdy } : {}) });
+    const n = navrh, { u, vlast, stav, vyjde: kdy, formaty: f } = n, p = LIDE[ja()];
+    if (!vlast || n.uklada) return;
+    n.uklada = true;
+    if (sken) posledniVolba = { vlast, stav, kdy: n.kdy, datum: n.datum, formaty: f, vyjde: kdy };
+    const id = await D.pridej({ ...cista(u), vlast, format: J.spojFormaty(f), [p.stav]: stav, ...(datumNavrhu(n) ? { [p.datum]: datumNavrhu(n) } : {}), ...(vlast === 'Čeká na vydání' && kdy ? { vyjde: kdy } : {}) });
     const text = `Přidáno: ${vlast}, ${stav}`, zpet = () => D.uprav(id, { smazano: true });
     navrh = null;
     if (sken) { zapomen(sken.isbn); dalSken(text, zpet); } else { zavri(); toast(text, zpet); }
@@ -700,7 +719,7 @@ const AKCE = {
   'sken-odloz'() { localStorage.kody = JSON.stringify([...new Set([...odlozene(), sken.isbn])]); dalSken('Kód čeká na úvodní stránce, kniha zapsaná není'); },
   'navrh-uprav'() {
     const n = navrh || { u: { isbn: sken.isbn }, vlast: '', stav: 'TBR', formaty: ['Kniha'] }, u = cista(n.u), p = LIDE[ja()];
-    formular = { id: '', b: { zanr: 'Romantasy', kStav: 'TBR', yStav: 'TBR', ...u, format: J.spojFormaty(n.formaty), vlast: n.vlast || 'Koupeno', [p.stav]: n.stav, ...(n.stav === 'Přečteno' ? { [p.datum]: J.dnes() } : {}) }, navic: { ...u, ...(n.vlast === 'Čeká na vydání' && n.vyjde ? { vyjde: n.vyjde } : {}) } };
+    formular = { id: '', b: { zanr: 'Romantasy', kStav: 'TBR', yStav: 'TBR', ...u, format: J.spojFormaty(n.formaty), vlast: n.vlast || 'Koupeno', [p.stav]: n.stav, [p.datum]: datumNavrhu(n) }, navic: { ...u, ...(n.vlast === 'Čeká na vydání' && n.vyjde ? { vyjde: n.vyjde } : {}) } };
     list.innerHTML = ''; if (sken) location.replace('#/form'); else jdi('#/form');
   },
 };
@@ -731,6 +750,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', async (ev) => {
   const t = ev.target;
   if (t.id === 'navrh-vyjde') navrh.vyjde = t.value;
+  if (t.id === 'navrh-datum') navrh.datum = t.value;
   if (t.dataset.filtr) { const n = t.dataset.filtr, x = $('.filtry').scrollLeft; filtr[n] = t.value; $('#filtry').innerHTML = filtry(); $('#vysledky').innerHTML = vysledky(); $('.filtry').scrollLeft = x; $(`[data-filtr=${n}]`).focus({ preventScroll: true }); }
   if (t.dataset.pole) ulozPole(t, 250);
   if (t.dataset.zapujc) { const id = t.dataset.zapujc; await zmen(id, t.checked ? { zapujc: 'Ano' } : { zapujc: '', komu: '' }, t.checked ? 'Zapůjčeno' : 'Zase doma'); if (t.checked) { kresliVse(); $(`[data-pole="${id}:komu"]`)?.focus(); } }
@@ -764,7 +784,7 @@ document.addEventListener('submit', async (ev) => {
     const { stav, datum } = LIDE[ja()], byla = (id && D.kniha(id)) || {};
     if (d[datum] === J.naIso(byla[datum])) d[datum] = byla[datum] || '';
     else d[datum] = J.zIso(d[datum]);
-    if (d[stav] === 'Přečteno' && byla[stav] !== 'Přečteno' && d[datum] === (byla[datum] || '')) d[datum] = J.dnes();
+    if (!formular?.navic && d[stav] === 'Přečteno' && byla[stav] !== 'Přečteno' && d[datum] === (byla[datum] || '')) d[datum] = J.dnes();
     if (id) await D.uprav(id, d);
     else await D.pridej({ ...(formular?.navic || {}), ...d });
     if (!id && d.isbn) zapomen(J.normIsbn(d.isbn));
