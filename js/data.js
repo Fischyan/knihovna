@@ -60,7 +60,7 @@ export async function uprav(id, pole) {
   const cas = Date.now();
   const zmeny = {};
   const puvodni = knihy.get(id)?.f || {};
-  for (const [p, h] of Object.entries(pole)) if ((puvodni[p] ?? '') !== (h ?? '')) zmeny[p] = [h ?? '', cas];
+  for (const [p, h] of Object.entries(pole)) if ((puvodni[p] ?? '') !== (h ?? '') || (p === 'tagy' && puvodni[p] === undefined)) zmeny[p] = [h ?? '', cas];
   if (!Object.keys(zmeny).length) return id;
   const z = sluc(knihy.get(id) || { id, f: {}, t: {} }, zmeny).zaznam;
   knihy.set(id, z);
@@ -129,7 +129,7 @@ async function srovnejTed() {
     stav.sync = 'hotovo'; stav.chyba = '';
     if (fronta.size) srovnejBrzy(300);
     stav.katalog = o.katalog || '';
-    dotahniObalky().then(dohledejObalky);
+    dotahniObalky().then(dohledejObalky).then(doplnStitky);
   } catch (e) {
     stav.sync = navigator.onLine ? 'chyba' : 'offline';
     stav.chyba = e.message;
@@ -174,6 +174,28 @@ async function dohledejObalky() {
     for (let i = 0; i < 3; i++) { o = await volej('dohledej', {}, 120000); nove += o.nove; if (!o.zbyva) break; }
     if (nove) srovnejBrzy(0);
   } catch { /* zkusí se zítra */ }
+}
+
+// Knihám bez štítků je appka na pozadí dohledá a uloží najednou po dvanácti, ať se nesrovnává po každé knize.
+let stitkuje = false;
+const bezStitku = new Set(); // tentokrát se nepovedly, zkusí se po dalším spuštění
+async function doplnStitky() {
+  if (stitkuje || !spojeni.je) return;
+  stitkuje = true;
+  while (navigator.onLine && !document.hidden) {
+    const davka = seznam().filter((b) => b.tagy === undefined && !bezStitku.has(b.id) && /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\/[\w-]+$/.test(b.dk || '')).slice(0, 12);
+    if (!davka.length) break;
+    const hotove = [];
+    const dalsi = [...davka];
+    await Promise.all([1, 2, 3].map(async () => {
+      for (let b; (b = dalsi.shift());) {
+        try { hotove.push([b.id, (await volej('detail', { cesta: new URL(b.dk).pathname })).kniha.tagy || '']); } catch { bezStitku.add(b.id); }
+      }
+    }));
+    if (!hotove.length) break;
+    for (const [id, tagy] of hotove) await uprav(id, { tagy });
+  }
+  stitkuje = false;
 }
 
 // ---- Záloha do souboru ----

@@ -156,6 +156,7 @@ function domu() {
   h += rada('Nově v knihovně', nove.map((b) => ({ b })));
   h += rada('Doma k přečtení', sloz(promichej(tbr), rady), '#/hledat?vlast=doma&stav=TBR');
   h += rada('Dokoupit další díl', dalsi.filter((b) => b.vlast === 'Koupit').map((b) => ({ b })), '#/koupit');
+  h += rada('Brzy vyjde', brzy().map((b) => ({ b })), '#/koupit');
   for (const [z, kn] of poradi) if (kn.length > 1) h += rada(z, sloz(kn, rady), `#/hledat?zanr=${encodeURIComponent(z)}`);
   h += rada('Máš přečteno', sloz(k.filter((b) => b[p.stav] === 'Přečteno'), rady), '#/hledat?stav=Přečteno');
   return ram('domu', h, tip ? 'domu' : '');
@@ -246,7 +247,7 @@ function filtry() {
     <span>${cip('Seznam', localStorage.pohled !== 'obalky', 'pohled:seznam', 'maly')}${cip('Obálky', localStorage.pohled === 'obalky', 'pohled:obalky', 'maly')}</span></div>`;
 }
 function hledat() {
-  return ram('hledat', `<label class="pole">${I.lupa}<input id="q" type="search" placeholder="Název, autor, série nebo ISBN" value="${e(filtr.q)}" autocomplete="off" enterkeyhint="search"></label><button class="tlac cerv pridat" data-akce="najit">${I.plus}Přidat novou knihu</button>
+  return ram('hledat', `<h1 class="skryte">Knihy</h1><label class="pole">${I.lupa}<input id="q" type="search" placeholder="Název, autor, série nebo ISBN" value="${e(filtr.q)}" autocomplete="off" enterkeyhint="search"></label><button class="tlac cerv pridat" data-akce="najit">${I.plus}Přidat novou knihu</button>
     <div id="filtry">${filtry()}</div><div id="vysledky">${vysledky()}</div>`);
 }
 
@@ -259,6 +260,9 @@ function strSerie() {
   }).join('')}</div>`);
 }
 
+// Ohlášené knihy podle data vydání, bez data až na konci.
+const brzy = () => D.seznam().filter((b) => b.vlast === 'Čeká na vydání').sort((a, b) => (a.vyjde || '9').localeCompare(b.vyjde || '9'));
+
 function koupit() {
   const k = D.seznam().filter((b) => b.vlast === 'Koupit' || b.vlast === 'Čeká na dodání');
   const rady = J.serie(D.seznam()), chce = (b) => ['TBR', 'Rozečteno'].includes(b[LIDE[ja()].stav]);
@@ -268,7 +272,8 @@ function koupit() {
   const cena = k.reduce((s, b) => s + (J.kc(b.cena) || 0), 0), bez = k.filter((b) => J.kc(b.cena) === null).length;
   return ram('koupit', `<h1 class="nadpis">Koupit</h1><p class="info">${knih(k.length)}${cena ? `, známé ceny dají ${cena.toLocaleString('cs')} Kč` : ''}${bez ? `. U ${bez} cena chybí.` : ''}</p>
     ${sk.map(([n, x]) => (x.length ? `<section class="rada"><header><h2>${n}</h2></header><div class="radky">${x.map((b) => `<div class="radek"><a href="#/kniha/${e(b.id)}">${obal(b)}</a><a href="#/kniha/${e(b.id)}" style="text-decoration:none"><h3>${e(b.nazev)}</h3><small>${e(b.autor)}${popisDilu(b)}</small><small>${J.kc(b.cena) ? J.kc(b.cena) + ' Kč' : ''}${b.vlast === 'Čeká na dodání' ? ' na cestě' : ''}</small></a>
-      <button class="tlac" data-akce="koupeno:${e(b.id)}">Mám ji</button></div>`).join('')}</div></section>` : '')).join('') || '<div class="prazdno"><p>Nic nechybí.</p></div>'}`);
+      <button class="tlac" data-akce="koupeno:${e(b.id)}">Mám ji</button></div>`).join('')}</div></section>` : '')).join('') || '<div class="prazdno"><p>Nic nechybí.</p></div>'}
+    ${brzy().length ? `<section class="rada"><header><h2>Teprve vyjde</h2></header><div class="radky">${brzy().map(radekKnihy).join('')}</div></section>` : ''}`);
 }
 const popisDilu = (b) => (b.serie ? `, ${e(b.serie)}${b.dil && b.dil !== '0' ? ` ${e(b.dil)}` : ''}` : '');
 
@@ -357,7 +362,8 @@ function strRada(klic) {
   const c = s.dily.filter((b) => b[LIDE[ja()].stav] === 'Přečteno').length, d = J.dalsiDil(s, ja());
   const chybi = s.dily.filter((b) => b.vlast === 'Koupit').length;
   return `<div class="desky">${zahlavi(s.dily[0], s.nazev, `<div class="meta"><span>${dilu(s.dily.length)}</span><span>máš přečteno ${c}</span>${chybi ? `<span>chybí ${chybi}</span>` : ''}</div>`)}
-    ${d ? `<div class="cast"><a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil ? d.dil + '. díl' : d.nazev)}</a></div>` : ''}${hromadne(s)}${poznamkaSerie(s)}${dily(s, '', true)}</div>`;
+    ${d ? `<div class="cast"><a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil ? d.dil + '. díl' : d.nazev)}</a></div>` : ''}${hromadne(s)}${poznamkaSerie(s)}${dily(s, '', true)}
+    <div class="cast"><button class="tlac" data-akce="venku:${e(s.nazev.trim())}">${I.lupa}Najít další díly na internetu</button></div></div>`;
 }
 
 // ---- Formulář ----
@@ -541,11 +547,11 @@ const doplnky = (b, u) => Object.fromEntries(Object.entries(cista(u)).filter(([p
 
 // ---- Zprávy ----
 let toastC, toastZpet = null;
-function toast(text, zpet) {
+function toast(text, zpet, popis = 'Vrátit') {
   toastZpet = zpet || null;
-  toastEl.innerHTML = `<span>${e(text)}</span>${zpet ? '<button data-akce="zpet">Vrátit</button>' : ''}`;
+  toastEl.innerHTML = `<span>${e(text)}</span>${zpet ? `<button data-akce="zpet">${popis}</button>` : ''}`;
   toastEl.classList.add('je');
-  clearTimeout(toastC); toastC = setTimeout(() => toastEl.classList.remove('je'), zpet ? 5000 : 2600);
+  clearTimeout(toastC); toastC = setTimeout(() => toastEl.classList.remove('je'), zpet ? (popis === 'Vrátit' ? 5000 : 60000) : 2600);
 }
 async function zmen(id, pole, text) {
   const b = D.kniha(id), puv = Object.fromEntries(Object.keys(pole).map((p) => [p, b[p] ?? '']));
@@ -570,7 +576,7 @@ function kresliVse(zachovej = true) {
     history.replaceState(null, '', '#/hledat');
   }
   // Rozepsané hledání se překreslením na pozadí nesmí ztratit.
-  const pise = document.activeElement?.id === 'q';
+  const pise = document.activeElement?.id === 'q', odkud = document.activeElement?.getAttribute('href') || '';
   const fokus = document.activeElement?.dataset?.akce, fx = $('.filtry')?.scrollLeft;
   const pasy = [...document.querySelectorAll('.pas')].map((x) => x.scrollLeft);
   if (pise && zaklad === 'hledat') $('#vysledky').innerHTML = vysledky();
@@ -581,6 +587,10 @@ function kresliVse(zachovej = true) {
   }
   const zamek = prekryv;
   document.body.classList.toggle('zamek', zamek);
+  // Pod otevřenou kartou se nedá klikat ani tabulátorem, po zavření se kurzor vrátí, kde byl.
+  if (zamek && !app.inert) otevrel = odkud;
+  app.inert = zamek;
+  if (!zamek && otevrel) { [...app.querySelectorAll('a[href]')].find((x) => x.getAttribute('href') === otevrel)?.focus({ preventScroll: true }); otevrel = ''; }
   if (hlavni === 'sken') {
     if (!sken) { sken = { rezim: 'kamera', prirad: q.get('k') }; kresliSken(); }
   } else if (sken) { sken = null; S.zastav(); $('.sken-ob')?.remove(); }
@@ -598,8 +608,10 @@ function kresliVse(zachovej = true) {
   if (!['sken', 'najit', 'form'].includes(hlavni)) navrh = null;
   if (zachovej && fx) $('.filtry')?.scrollTo(fx, 0);
   if (zachovej && fokus) [...document.querySelectorAll('[data-akce]')].find((x) => x.dataset.akce === fokus)?.focus({ preventScroll: true });
+  if (zamek && hlavni !== 'sken' && !list.contains(document.activeElement)) list.focus({ preventScroll: true });
   lista();
 }
+let otevrel = '';
 const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || zaklad !== 'domu');
 addEventListener('scroll', lista, { passive: true });
 list.addEventListener('scroll', () => { const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
@@ -638,6 +650,7 @@ const AKCE = {
   smazat(id) { const b = D.kniha(id); zavri(); zmen(id, { smazano: true }, `${b.nazev}: vyřazeno`); },
   upravit: (id) => jdi(`#/form/${id}`),
   pridat() { formular = { id: '', b: { zanr: 'Romantasy', format: 'Kniha', vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR', nazev: dotaz } }; jdi('#/form'); },
+  venku: (...q) => hledejVenku(q.slice(0, -1).join(':')),
   najit() { const q = filtr.q; if (q.trim().length > 1) hledejVenku(q); else { dotaz = ''; jdi('#/najit'); setTimeout(() => $('#hq')?.focus(), 60); } },
   znovu() { const k = cesta()[0].slice(6); if (nalezy.get(k)?.knihy.length) nacti(k, true); else nalezy.delete(k); kresliVse(); },
   'dalsi-nalezy'() { nacti(cesta()[0].slice(6), true); kresliVse(); },
@@ -811,4 +824,16 @@ addEventListener('online', () => D.srovnej());
 addEventListener('offline', () => { D.stav.sync = 'offline'; kresliVse(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) D.srovnej(); });
 setInterval(() => { if (!document.hidden) D.srovnej(); }, 120000);
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const bylaStara = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((r) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
+    setInterval(() => r.update().catch(() => {}), 36e5);
+  }).catch(() => {});
+  // Nová verze se načte sama, jen rozdělanou práci nechá být a nabídne tlačítko.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!bylaStara) return;
+    if (!document.body.classList.contains('zamek') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) location.reload();
+    else toast('Appka má novou verzi', () => location.reload(), 'Načíst');
+  });
+}

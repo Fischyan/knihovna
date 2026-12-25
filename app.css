@@ -288,3 +288,8 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .tagy{display:flex;flex-wrap:wrap;gap:7px}
 .tag{display:inline-flex;align-items:center;min-height:30px;padding:3px 11px;border-radius:5px;background:var(--deska2);font-size:13px;text-decoration:none;color:#e2d9d6}
 a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;font-weight:700}
+.skryte{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#list:focus{outline:0}
+.meta a{padding:5px 0}
+@media (max-width:350px){.vrch{gap:8px}.vrch .vpravo{gap:0}.znak{font-size:26px}}
+@media (max-height:480px){.hledac{top:27%;width:min(60vw,74vh)}.sken-spod{padding-top:8px;gap:8px}}
