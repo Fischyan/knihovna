@@ -374,3 +374,30 @@ test('anglický díl zapsaný ručně do Katalogu se taky počeští, koupený c
   assert.deepEqual([s.kn('r2').nazev, s.kn('r2').vlast, s.kn('r4').nazev], ['Druhá', 'Koupit', 'Fourth']);
   assert.equal(s.sync().knihy.length, 4);
 });
+
+test('po přidání knihy se další díly doplní hned, vrácená nic nepřidá a vyřazené se nevrátí', () => {
+  const s = sRadou(), dily = (...id) => s.post({ akce: 'dily', klic: s.klicek, id });
+  assert.deepEqual(dily('neznama').nove, []); assert.equal(s.w.dotazu, 0);
+  assert.deepEqual(dily('k1').nove, ['d2', 'd3']);
+  assert.deepEqual([s.kn('d2').vlast, s.kn('d2').kStav, s.kn('d3').vlast], ['Koupit', 'Nebudu', 'Čeká na vydání']);
+  s.sync([{ id: 'd2', f: { smazano: [true, Date.now() + 9] } }]); assert.deepEqual(dily('k1').nove, []);
+  const v = sRadou(); v.sync([{ id: 'k1', f: { smazano: [true, Date.now()] } }]);
+  assert.deepEqual(v.post({ akce: 'dily', klic: v.klicek, id: ['k1'] }).nove, []); assert.equal(v.w.dotazu, 0);
+  assert.ok(s.post({ akce: 'dily', klic: 'x', id: ['k1'] }).chyba);
+});
+
+test('přidaná série nečeká, až na ni přijde řada, ani když appka díly dohledat nestihla', () => {
+  const s = sRadou(), rada = s.w.fetch; s.ctx.naPozadi(); assert.ok(s.kn('d2'));
+  s.sync([s.nova('n1', { nazev: 'Jedna', autor: 'X', serie: 'Nová', dil: '1', vlast: 'Koupeno', dk: 'https://www.databazeknih.cz/prehled-knihy/n-51' })]);
+  const strana = (id, nazev, dil) => stranaDK(id, nazev, dil).replace('/serie/rada-7', '/serie/nova-8');
+  s.ctx.UrlFetchApp.fetch = (u, o) => (u.endsWith('/n-51') ? odp(strana('n-51', 'Jedna', 1)) : u.endsWith('/n-52') ? odp(strana('n-52', 'Dvě', 2)) : u.includes('/serie/nova-8') ? odp(u.includes('lang=en') ? '' : vRade('n-51', 'Jedna', 1) + vRade('n-52', 'Dvě', 2)) : rada(u, o));
+  s.posun(1); s.w.rezim = 'spadla'; const puvodni = s.ctx.UrlFetchApp.fetch; s.ctx.UrlFetchApp.fetch = rada; s.ctx.naPozadi(); assert.ok(s.prace().pridane.chyba); assert.equal(s.kn('d52'), undefined);
+  s.w.rezim = 'ok'; s.ctx.UrlFetchApp.fetch = puvodni; s.posun(1); s.ctx.naPozadi(); assert.equal(s.kn('d52').nazev, 'Dvě'); assert.equal(s.prace().pridane.chyba, undefined);
+  s.posun(1); const d = s.w.dotazu; s.ctx.naPozadi(); assert.ok(s.w.dotazu - d < 5);
+});
+
+test('popis z Databáze knih je bez odkazu celý text, i u starších knih', () => {
+  const s = sRadou(); s.sync([{ id: 'k1', f: { anot: ['Konec věty?... celý text', 5] } }]); assert.equal(s.kn('k1').anot, 'Konec věty?');
+  const html = stranaDK('a-1', 'První', 1) + "<p class='new2 odtop'>Začátek <span>a konec.</span><a href='#' id='1' class='show_hide_more ll' bid='1'>... celý text</a></p>";
+  assert.equal(s.ctx.rozeberDK_(html).anot, 'Začátek a konec.');
+});

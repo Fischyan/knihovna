@@ -612,7 +612,7 @@ function toast(text, zpet, popis = 'Vrátit') {
   toastZpet = zpet || null;
   toastEl.innerHTML = `<span>${e(text)}</span>${zpet ? `<button data-akce="zpet">${popis}</button>` : ''}`;
   toastEl.classList.add('je');
-  clearTimeout(toastC); toastC = setTimeout(() => toastEl.classList.remove('je'), zpet ? (popis === 'Vrátit' ? 5000 : 60000) : 2600);
+  clearTimeout(toastC); toastC = setTimeout(() => toastEl.classList.remove('je'), zpet ? (popis === 'Vrátit' ? 5000 : popis === 'Nechci' ? 10000 : 60000) : 2600);
 }
 async function zmen(id, pole, text) {
   const b = D.kniha(id), puv = Object.fromEntries(Object.keys(pole).map((p) => [p, b[p] ?? '']));
@@ -882,6 +882,12 @@ addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); instalace
 
 await D.otevri();
 D.priZmene(() => kresliVse(true));
+D.priDilech((dily) => {
+  if (!dily.length) return;
+  const vic = dily.length > 1;
+  toast(vic ? `Do série ${dily[0].serie} přibyly další díly: ${dily.length}` : `Do série ${dily[0].serie} přibyl díl ${dily[0].nazev}`,
+    async () => { for (const b of dily) await D.uprav(b.id, { smazano: true }); }, 'Nechci');
+});
 if (!prevezmiOdkaz()) kresliVse(false);
 D.srovnej();
 addEventListener('online', () => D.srovnej());

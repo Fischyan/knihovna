@@ -134,6 +134,7 @@ async function srovnejTed() {
     if (fronta.size) srovnejBrzy(300);
     stav.katalog = o.katalog || '';
     if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
+    doplnDily(poslane.filter(({ f }) => f.pridano || f.serie || f.dk).map(({ id }) => id));
     dotahniObalky().then(zastupAutomatiku).then(doplnStitky);
   } catch (e) {
     stav.sync = navigator.onLine ? 'chyba' : 'offline';
@@ -177,6 +178,19 @@ async function zastupAutomatiku() {
   if (!navigator.onLine || Date.now() - (a?.pozadi || 0) < 3 * HODINA || Date.now() - (+localStorage.zastup || 0) < (a ? 0.8 : 20) * HODINA) return;
   localStorage.zastup = Date.now();
   try { if ((await volej('dohledej', {}, 150000)).nove) srovnejBrzy(0); } catch { /* chybu si pamatuje skript, zkusí se zase za hodinu */ }
+}
+// Po přidání knihy ze série se hned dohledají ostatní díly. Když to nevyjde, udělá to do hodiny automatika.
+let ohlasDily = () => {};
+export const priDilech = (f) => { ohlasDily = f; };
+async function doplnDily(ids) {
+  const id = ids.filter((x) => { const f = knihy.get(x)?.f; return f && !f.smazano && !f.auto && f.serie && /^https:\/\/www\.databazeknih\.cz\//.test(f.dk || ''); });
+  if (!id.length) return;
+  try {
+    const { nove = [] } = await volej('dily', { id }, 100000);
+    if (!nove.length) return;
+    await srovnej(); await srovnej(); // první mohlo běžet už před zápisem nových dílů
+    ohlasDily(nove.map(kniha).filter(Boolean));
+  } catch { /* zbude na automatiku */ }
 }
 export const obnov = (kdy, opravdu) => volej('obnov', { kdy, opravdu }, 150000);
 

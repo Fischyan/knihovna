@@ -211,7 +211,7 @@ export const kmeny = (autor) => bezDiakritiky(autor).split(' ').filter((w) => w.
 
 // ---- Hlídání automatiky ----
 const PRACE = [
-  ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['terminy', 'Data vydání'],
+  ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['pridane', 'Díly nově přidaných sérií'], ['terminy', 'Data vydání'],
   ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'],
 ];
 const DEN = 864e5;

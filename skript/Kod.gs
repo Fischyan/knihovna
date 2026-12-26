@@ -49,6 +49,7 @@ function doPost(e) {
     else if (d.akce === 'sync') o = sync_(d);
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
     else if (d.akce === 'dohledej') o = zastup_();
+    else if (d.akce === 'dily') o = dilyKnih_([].concat(d.id || []).map(String));
     else if (d.akce === 'obnov') o = obnov_(String(d.kdy || ''), !d.opravdu);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
@@ -389,6 +390,7 @@ function vysloUz_(stav) {
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
   for (var id in stav.knihy) {
     var f = stav.knihy[id].f;
+    if (/\.\.\. celý text$/.test(f.anot || '')) sluc_(stav, id, { anot: f.anot.replace(/\s*\.\.\. celý text$/, '') }, (stav.knihy[id].t.anot || 0) + 1); // zbytek odkazu z webu
     if (f.vlast === 'Nevydáno') sluc_(stav, id, { vlast: 'Čeká na vydání' }, (stav.knihy[id].t.vlast || 0) + 1); // zrušený stav
     if (f.vlast === 'Čeká na vydání' && f.vyjde && f.vyjde <= dnes) sluc_(stav, id, { vlast: 'Koupit' }, Math.max(Date.now(), (stav.knihy[id].t.vlast || 0) + 1));
   }
@@ -564,7 +566,7 @@ function rozeberDK_(t, isbn) {
   return {
     isbnKnihy: isbn_(k.isbn), nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
     serie: nazev ? cisty_(nazev[1]) : '', dil: dil ? dil[1].replace(',', '.') : '', zanr: zanr_([].concat(k.genre || []).join(' ')),
-    anot: cisty_(popis ? popis[1] : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || '', tagy: tagy_(k.genre, t),
+    anot: cisty_(popis ? popis[1].replace(/<a [^>]*show_hide_more[\s\S]*?<\/a>/g, '') : k.description || '').slice(0, 1500), obalka: ob ? ob[1] : '', dk: k.url || '', tagy: tagy_(k.genre, t),
     rada: rada ? rada[1] : '', datum: /^\d{4}-\d\d-\d\d$/.test(k.datePublished || '') ? k.datePublished : ''
   };
 }
@@ -618,7 +620,8 @@ var PRACE = [ // název, po kolika hodinách, funkce. Funkce vrací počet změn
   ['serie', 20, noveDily_],
   ['obalky', 20, ceskeObalky_],
   ['stitky', 0.8, stitky_],
-  ['vydani', 20, novaVydani_]
+  ['vydani', 20, novaVydani_],
+  ['pridane', 0.8, dilyPridanych_]
 ];
 var KONEC = 0; // do kdy má tahle várka skončit
 function dochaziCas_() { return Date.now() > KONEC; }
@@ -771,21 +774,60 @@ function novaVydani_() {
 // s anglickým názvem a obálkou, a jakmile je české vydání ohlášené, dostane český název a obálku hned.
 // Co jste jednou vyřadili, se nevrátí.
 var SOUBORY = /\bbox|komplet|kolekce|souborn|omalov|příručk|průvodce světem|klasická edice|omnibus|collection|\d\s*[-–]\s*\d/i;
-function noveDily_() {
-  var P = PropertiesService.getScriptProperties(), od = P.getProperty('serieOd') || '', vse = ctiKnihy_(), serie = {}, kolik = 14, precteno = 0;
+function serieKnih_(vse) { // holý název série → knihy, jen série, které jdou najít na Databázi knih
+  var serie = {};
   vse.forEach(function (z) { var k = holy_(z.f.serie); if (k && !z.f.smazano) (serie[k] = serie[k] || []).push(z); });
-  var klice = Object.keys(serie).filter(function (k) { return serie[k].some(function (z) { return CESKA.test(z.f.dk || ''); }); }).sort();
-  var ted = klice.filter(function (k) { return k > od; }).slice(0, kolik), posledni = od;
+  Object.keys(serie).forEach(function (k) { if (!serie[k].some(function (z) { return CESKA.test(z.f.dk || ''); })) delete serie[k]; });
+  return serie;
+}
+function noveDily_() {
+  var P = PropertiesService.getScriptProperties(), od = P.getProperty('serieOd') || '', vse = ctiKnihy_(), serie = serieKnih_(vse), kolik = 14, precteno = 0;
+  var klice = Object.keys(serie).sort();
+  var ted = klice.filter(function (k) { return k > od; }).slice(0, kolik), posledni = od, prosle = [];
   try {
     var n = poJedne_(ted, function (k) {
       var r = chybejiciDily_(serie[k], vse);
       if (r) precteno++;
       return r;
-    }, function (k) { posledni = k; });
-    if (ted.length > 4 && !precteno) { posledni = od; throw new Error(ZMENA_WEBU); }
+    }, function (k) { posledni = k; prosle.push(k); });
+    if (ted.length > 4 && !precteno) { posledni = od; prosle = []; throw new Error(ZMENA_WEBU); }
     if (posledni === klice[klice.length - 1] || !ted.length) posledni = '';
     return n;
-  } finally { P.setProperty('serieOd', posledni); }
+  } finally { P.setProperty('serieOd', posledni); zapisProsle_(prosle, serie); }
+}
+// Série, které už se prošly. Podle nich se pozná nově přidaná, ta nečeká, až na ni přijde řada.
+function prosleSerie_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('serieProsle')) || []; } catch (e) { return []; } }
+function zapisProsle_(klice, serie) {
+  if (!klice.length) return;
+  var zije = {}, jsou = {};
+  Object.keys(serie).forEach(function (k) { zije[otisk_(k)] = true; });
+  prosleSerie_().concat(klice.map(otisk_)).forEach(function (o) { if (zije[o]) jsou[o] = true; });
+  PropertiesService.getScriptProperties().setProperty('serieProsle', JSON.stringify(Object.keys(jsou).slice(-500)));
+}
+// Appka volá hned po přidání knihy, ať se ostatní díly její série objeví do pár vteřin.
+function dilyKnih_(ids) {
+  KONEC = Date.now() + 60000; hlidejVypadek = true;
+  try { return { nove: doplnSerie_(function (z) { return ids.indexOf(z.id) >= 0; }, 5) }; } finally { hlidejVypadek = false; }
+}
+// Pojistka pro knihy přidané bez signálu, z Katalogu nebo když se appka hned zavřela.
+function dilyPridanych_() {
+  var bylo = {};
+  prosleSerie_().forEach(function (o) { bylo[o] = true; });
+  return doplnSerie_(function (z) { return !bylo[otisk_(holy_(z.f.serie))]; }, 14).length;
+}
+function doplnSerie_(patri, kolik) {
+  var vse = ctiKnihy_(), serie = serieKnih_(vse), nove = [], prosle = [];
+  var nejnovejsi = function (k) { return Math.max.apply(null, serie[k].map(function (z) { return +z.f.pridano || 0; })); };
+  var ted = Object.keys(serie).filter(function (k) { return serie[k].some(patri); }).sort(function (a, b) { return nejnovejsi(b) - nejnovejsi(a); }).slice(0, kolik);
+  try {
+    poJedne_(ted, function (k) {
+      var r = chybejiciDily_(serie[k], vse);
+      if (!r || !r.length || !serieKnih_(ctiKnihy_())[k]) return null; // knihu mezitím někdo vrátil zpátky
+      r.forEach(function (z) { if (z.f.pridano) nove.push(z.id); });
+      return r;
+    }, function (k) { prosle.push(k); });
+  } finally { zapisProsle_(prosle, serie); }
+  return nove;
 }
 function cisloDK_(u) { return (/-(\d+)$/.exec(u || '') || [])[1]; }
 function vypisSerie_(rada, jazyk) {
