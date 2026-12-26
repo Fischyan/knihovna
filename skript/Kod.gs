@@ -862,7 +862,7 @@ function pocesti_(z, d, dnes, ted) {
 }
 
 // ---- Zálohy, ze kterých jde obnovit ----
-// Skrytý list, jeden řádek = celá knihovna v daný den, zabalená. Zůstává 7 posledních dní, 4 týdny zpátky a 3 stavy před obnovou.
+// Skrytý list, jeden řádek = celá knihovna v daný den, zabalená. Zůstává nejvýš 5: tři poslední dny, jedna starší (asi týden) a stav před poslední obnovou.
 var LIST_ZALOHY = 'Zálohy k obnovení', KUS = 45000;
 function ulozZalohu_(duvod) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), P = PropertiesService.getScriptProperties();
@@ -890,15 +890,17 @@ function ulozZalohu_(duvod) {
   return true;
 }
 function uklidZalohy_(s) {
-  var r = s.getRange(2, 1, s.getLastRow() - 1, 4).getValues(), denni = 0, tydny = {}, pred = 0, pryc = [];
+  var r = s.getRange(2, 1, s.getLastRow() - 1, 4).getValues(), denni = 0, pred = 0, starsi = [], pryc = [];
   for (var i = r.length - 1; i >= 0; i--) {
-    var nech, tyden = Math.floor(new Date(String(r[i][0]).slice(0, 10) + 'T12:00:00Z').getTime() / (7 * 24 * HODINA));
-    if (r[i][3] !== 'denní') nech = ++pred <= 3;
-    else if (++denni <= 7) nech = true;
-    else { nech = !tydny[tyden] && Object.keys(tydny).length < 4; if (nech) tydny[tyden] = true; }
-    if (!nech) pryc.push(i + 2);
+    if (r[i][3] !== 'denní') { if (++pred > 1) pryc.push(i); }
+    else if (++denni > 3) starsi.push(i);
   }
-  pryc.forEach(function (x) { s.deleteRow(x); }); // jde odspodu
+  // Starší záloha se drží, dokud nemá přes 10 dní, pak ji vystřídá novější. Jinak by byla vždycky jen o den starší než denní.
+  var mez = Utilities.formatDate(new Date(Date.now() - 10 * 24 * HODINA), 'Europe/Prague', 'yyyy-MM-dd');
+  var drzet = starsi.filter(function (i) { return String(r[i][0]).slice(0, 10) >= mez; }).pop();
+  if (drzet === undefined) drzet = starsi[0];
+  pryc = pryc.concat(starsi.filter(function (i) { return i !== drzet; })).sort(function (a, b) { return b - a; });
+  pryc.forEach(function (i) { s.deleteRow(i + 2); }); // jde odspodu
 }
 // Bez data vrátí nejnovější.
 function nactiZalohu_(ss, kdy) {

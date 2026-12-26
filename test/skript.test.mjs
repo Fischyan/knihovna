@@ -335,7 +335,8 @@ test('záloh zůstane rozumně a poškozený řádek se opraví z poslední', ()
   const r = s.sheets['Zálohy k obnovení'].h, vzor = r[1];
   r.splice(1, 1, ...Array.from({ length: 60 }, (_, i) => [new Date(Date.now() - (60 - i) * 864e5).toISOString().slice(0, 19).replace('T', ' '), 1, 'x', 'denní', vzor[4]]));
   s.ctx.ulozZalohu_('denní');
-  assert.equal(s.sheets['Zálohy k obnovení'].h.length - 1, 11);
+  const dni = () => s.sheets['Zálohy k obnovení'].h.slice(1).map((x) => Math.round((Date.now() - new Date(String(x[0]).replace(/^'/, '').slice(0, 10) + 'T12:00:00Z')) / 864e5));
+  assert.equal(dni().length, 4); assert.ok(dni()[0] >= 9 && dni()[0] <= 11, 'starší záloha má asi týden: ' + dni());
   s.sheets.Appka.h.find((x) => x[0] === 'k1')[2] = 'omylem přepsáno'; assert.equal(s.kn('k1').nazev, 'První');
   assert.equal(JSON.parse(s.sheets.Appka.h.find((x) => x[0] === 'k1')[2]).f.nazev, 'První');
 });
