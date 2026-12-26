@@ -82,3 +82,30 @@ test('hlídač varuje, když automatika stojí, dlouho selhává nebo se zaříz
   assert.match(J.hlidac(p({}), ted - 25 * h, ted).varovani, /nesrovnalo/);
   assert.equal(J.hlidac(null, 0, ted).varovani, '');
 });
+
+test('ceny: řazení podle celkové ceny, vyprodané na konci, prošlé a cizí adresy pryč', () => {
+  const ted = Date.now(), n = (o, c, s = 2, k = ted) => ({ o, c, s, u: `https://x/${o}`, k });
+  const v = J.nabidky([n('mar', 300), n('kos', 299, 0), n('kb', 150), n('dob', 1300)], ted);
+  assert.deepEqual(v.map((x) => [x.o, x.celkem]), [['kb', 199], ['mar', 354], ['dob', 1300], ['kos', 348]]);
+  assert.deepEqual(J.nabidky([n('mar', 300, 2, ted - 9 * 864e5), { ...n('kos', 1), u: 'javascript:alert(1)' }, n('nic', 5)], ted), []);
+  assert.equal(J.nejlevnejsi([n('kb', 150), n('mar', 300), n('kos', 200, 0)], ted).o, 'mar');
+  assert.equal(J.nejlevnejsi([n('kb', 150), n('mar', 300, 0)], ted).o, 'kb');
+  assert.equal(J.nejlevnejsi(undefined, ted), null);
+});
+test('ceny: košík série dá přednost obchodu, který má víc dílů, a počítá dopravu zdarma', () => {
+  const ted = Date.now(), n = (o, c, s = 2) => ({ o, c, s, u: 'https://x/', k: ted });
+  const dily = [1, 2, 3].map((i) => ({ id: `d${i}`, dil: String(i) }));
+  const ceny = { d1: [n('mar', 350), n('kos', 300), n('kb', 50)], d2: [n('mar', 350), n('kos', 310)], d3: [n('mar', 350), n('kos', 310, 1)] };
+  const k = J.kosiky(dily, (id) => ceny[id], ted);
+  assert.deepEqual(k.map((x) => [x.o, x.ma.length, x.post, x.celkem]), [['kos', 3, 0, 920], ['mar', 3, 0, 1050], ['kb', 1, 49, 99]]);
+  assert.equal(k[0].objednat, 1); assert.deepEqual(k[2].chybi.map((b) => b.id), ['d2', 'd3']);
+  assert.deepEqual(J.kosiky(dily, () => undefined, ted), []);
+});
+test('ceny: v knihkupectví poradí podle ceny i s poštovným a použité nepočítá', () => {
+  const ted = Date.now(), n = [{ o: 'mar', c: 300, s: 2, u: 'https://x/', k: ted }, { o: 'kb', c: 90, s: 2, u: 'https://x/', k: ted }];
+  const co = (cena) => { const v = J.porovnej(n, cena, ted); return [v.co, v.rozdil, v.vetsi]; };
+  assert.deepEqual(co(340), ['hned', 14, 40]);
+  assert.deepEqual(co(360), ['stejne', 6, 0]);
+  assert.deepEqual(co(399), ['objednat', 45, 0]);
+  assert.equal(J.porovnej(n, 0, ted), null); assert.equal(J.porovnej([], 300, ted), null);
+});

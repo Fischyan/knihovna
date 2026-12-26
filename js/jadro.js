@@ -209,10 +209,46 @@ const cislaSedi = (a, b) => (a.match(/\d+/g) || []).join() === (b.match(/\d+/g) 
 // „Tuckerová“ a „Tucker“ mají dát stejný kmen.
 export const kmeny = (autor) => bezDiakritiky(autor).split(' ').filter((w) => w.length > 2).map((w) => w.replace(/ova$/, '').slice(0, 6));
 
+// ---- Ceny v e-shopech ----
+// Poštovné = nejlevnější doručení na výdejní místo při platbě předem, ověřeno na stránkách obchodů 26. 12. 2026.
+// Knihy Dobrovský cenu dopravy bez košíku neukazují, tam je to odhad.
+export const OBCHODY = {
+  mar: { nazev: 'Martinus', post: 54, zdarma: 999 },
+  dob: { nazev: 'Knihy Dobrovský', post: 69, zdarma: 1299, odhad: true },
+  kos: { nazev: 'Kosmas', post: 49, zdarma: 900 },
+  kb: { nazev: 'Knihobot', post: 49, zdarma: 499, pouzite: true },
+};
+export const postovne = (o, suma) => (suma >= OBCHODY[o].zdarma ? 0 : OBCHODY[o].post);
+const PLATI = 8 * 864e5; // starší cena už neplatí
+// Nabídka ze skriptu: { o: obchod, c: cena, s: 2 skladem | 1 na objednání | 0 vyprodáno, u: adresa, k: kdy }. Vyprodané jsou vždy až na konci.
+export const nabidky = (n, ted = Date.now()) => (n || []).filter((x) => OBCHODY[x.o] && ted - x.k < PLATI && /^https:\/\//.test(x.u))
+  .map((x) => ({ ...x, celkem: x.c + postovne(x.o, x.c), pouzita: !!OBCHODY[x.o].pouzite }))
+  .sort((a, b) => !a.s - !b.s || a.celkem - b.celkem || b.s - a.s);
+// Nejlevnější nová kniha, která jde koupit. Použitá jen když nová není.
+export const nejlevnejsi = (n, ted) => { const k = nabidky(n, ted).filter((x) => x.s).sort((a, b) => a.pouzita - b.pouzita || a.c - b.c); return k[0] || null; };
+
+// Víc dílů z jednoho obchodu: napřed obchod, který jich má nejvíc, pak podle celkové ceny s poštovným.
+export function kosiky(dily, ceny, ted = Date.now()) {
+  return Object.keys(OBCHODY).map((o) => {
+    const ma = [], chybi = [];
+    for (const b of dily) { const x = nabidky(ceny(b.id), ted).find((y) => y.o === o && y.s); if (x) ma.push({ b, ...x }); else chybi.push(b); }
+    const suma = ma.reduce((s, x) => s + x.c, 0), post = postovne(o, suma);
+    return { o, ma, chybi, suma, post, celkem: suma + post, objednat: ma.filter((x) => x.s === 1).length };
+  }).filter((k) => k.ma.length).sort((a, b) => b.ma.length - a.ma.length || a.celkem - b.celkem);
+}
+
+// Cena z regálu proti nejlepší nové knize online i s poštovným. Kvůli pár korunám se objednávat nevyplatí.
+export function porovnej(n, cena, ted) {
+  const x = nabidky(n, ted).filter((y) => y.s && !y.pouzita).sort((a, b) => a.celkem - b.celkem)[0];
+  if (!x || !(cena > 0)) return null;
+  const rozdil = x.celkem - cena;
+  return { co: rozdil >= 0 ? 'hned' : rozdil > -20 ? 'stejne' : 'objednat', rozdil: Math.abs(rozdil), x, vetsi: rozdil >= 0 && x.c < cena ? cena - x.c : 0 };
+}
+
 // ---- Hlídání automatiky ----
 const PRACE = [
   ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['pridane', 'Díly nově přidaných sérií'], ['terminy', 'Data vydání'],
-  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'],
+  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'], ['ceny', 'Ceny v e-shopech'],
 ];
 const DEN = 864e5;
 // Vrátí řádky do nastavení a jednu větu na úvodní stránku, když něco dlouho neběží.

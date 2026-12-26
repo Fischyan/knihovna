@@ -331,3 +331,29 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .meta a{padding:5px 0}
 @media (max-width:350px){.vrch{gap:8px}.vrch .vpravo{gap:0}.znak{font-size:26px}}
 @media (max-height:480px){.hledac{top:27%;width:min(60vw,74vh)}.sken-spod{padding-top:8px;gap:8px}}
+
+/* Kde koupit */
+.koupe>.info,.koupe .kosik .info{padding:2px 0 8px}
+.koupe>.tlac{margin-top:10px}
+.koupe>.cipy{margin-bottom:10px}
+.sleva{font-size:12px;font-weight:700;color:#151213;background:var(--zelen);border-radius:4px;padding:2px 8px}
+.b-sleva{--b:var(--zelen)}
+.obchody{list-style:none;padding:0;border-radius:8px;overflow:hidden;background:var(--deska);max-width:640px}
+.obchody li+li{border-top:1px solid var(--cara)}
+.obchod{display:grid;grid-template-columns:1fr auto auto;gap:14px;align-items:center;width:100%;min-height:58px;padding:9px 14px;text-decoration:none}
+.obchod:hover,.polozka:hover{background:var(--deska2)}
+.obchod small{display:block;color:var(--tlum);font-size:13px;line-height:1.35}
+.obchod .kc{text-align:right;font-variant-numeric:tabular-nums}
+.obchod svg,.polozka svg,.cenovka svg{width:17px;height:17px;color:var(--tlum)}
+.obchod[aria-expanded=true] .sip{transform:rotate(225deg)}
+.obchody li:first-child .kc b{color:var(--zelen);font-size:18px}
+.kosik{padding:0 14px 10px;background:var(--deska)}
+.polozka{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;min-height:46px;border-top:1px solid var(--cara);text-decoration:none;font-variant-numeric:tabular-nums}
+.polozka small{color:var(--tlum)}.polozka.bylo,.polozka.jinde{color:var(--tlum)}
+.jinde{color:var(--tlum);font-size:13px;padding-top:6px}
+.jinde button,.jinde a{color:var(--tlum);text-decoration:underline;min-height:44px;display:inline-flex;align-items:center}
+.udaj.regal{color:var(--text)}.udaj.regal input:not([type=date],[type=checkbox]){flex:none;width:92px;text-align:right}
+.verdikt{margin-top:8px;font-size:15px;max-width:60ch}.verdikt:empty{display:none}
+.verdikt .ano{color:var(--zelen)}.verdikt .ne{color:var(--zlata)}
+.cenovka{display:block;width:fit-content;padding:8px 0;line-height:1.5;font-size:14px;color:var(--tlum);text-decoration:none}
+.cenovka svg{display:inline-block;vertical-align:-3px;margin-left:3px}.cenovka b{color:#fff;font-size:16px;font-variant-numeric:tabular-nums}.cenovka.sl b{color:var(--zelen)}

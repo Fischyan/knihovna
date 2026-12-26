@@ -55,6 +55,8 @@ function doPost(e) {
     else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
     else if (d.akce === 'vypis') o = vypis_(d.cesta, +d.strana);
     else if (d.akce === 'detail') o = { kniha: detail_(d.cesta) };
+    else if (d.akce === 'ceny') o = cenyHned_(d);
+    else if (d.akce === 'slevy') o = { slevy: slevy_() };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -100,7 +102,9 @@ function sync_(d) {
     var od = +d.od || 0, ven = [];
     if (od > stav.rev) od = 0;
     for (var id in stav.knihy) if (stav.knihy[id].rev > od) ven.push({ id: id, f: stav.knihy[id].f, t: stav.knihy[id].t });
-    return { rev: stav.rev, knihy: ven, katalog: chybaKatalogu, automatika: stavAutomatiky_(ss) };
+    var o = { rev: stav.rev, knihy: ven, katalog: chybaKatalogu, automatika: stavAutomatiky_(ss) };
+    if (d.ceny !== undefined) o.ceny = cenyVen_(ss, d.ceny);
+    return o;
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); } // napřed dopsat, ať druhý telefon nečte starý stav
 }
 // Když někdo v listu Appka omylem přepíše data knihy, vezme se z poslední zálohy, ať se nezastaví celá knihovna.
@@ -621,7 +625,8 @@ var PRACE = [ // název, po kolika hodinách, funkce. Funkce vrací počet změn
   ['obalky', 20, ceskeObalky_],
   ['stitky', 0.8, stitky_],
   ['vydani', 20, novaVydani_],
-  ['pridane', 0.8, dilyPridanych_]
+  ['pridane', 0.8, dilyPridanych_],
+  ['ceny', 0.8, function () { return ceny_(); }]
 ];
 var KONEC = 0; // do kdy má tahle várka skončit
 function dochaziCas_() { return Date.now() > KONEC; }
@@ -656,7 +661,7 @@ function pracuj_(sekund) {
       } catch (x) {
         z.pokusy = (z.pokusy || 0) + 1; z.chybaOd = z.chybaOd || ted;
         z.chyba = String(x && x.message || x).slice(0, 200);
-        if (ted - z.chybaOd > 72 * HODINA) dlouho.push(p[0] + ' (' + z.chyba + ')');
+        if (ted - z.chybaOd > 72 * HODINA && p[0] !== 'ceny') dlouho.push(p[0] + ' (' + z.chyba + ')');
       }
       vse[p[0]] = z;
       PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse));
@@ -667,7 +672,7 @@ function pracuj_(sekund) {
 function zaznamy_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('prace')) || {}; } catch (e) { return {}; } }
 function stavAutomatiky_(ss) {
   var P = PropertiesService.getScriptProperties();
-  return { pozadi: +P.getProperty('pozadi') || 0, prace: zaznamy_(), zalohy: JSON.parse(P.getProperty('zalohy') || '[]') };
+  return { pozadi: +P.getProperty('pozadi') || 0, prace: zaznamy_(), zalohy: JSON.parse(P.getProperty('zalohy') || '[]'), obchody: JSON.parse(P.getProperty('obchody') || '{}') };
 }
 
 function ctiKnihy_() {
@@ -969,4 +974,322 @@ function obnov_(kdy, jenZkus) {
   for (var id in z) zmeny.push({ id: id, f: z[id].f }); // z listu Appka úplně zmizela
   if (!jenZkus && zmeny.length) { ulozZalohu_('před obnovou'); ulozZmeny_(zmeny); }
   return { knih: zmeny.length, zustane: zustane };
+}
+
+// ---- Ceny v e-shopech ----
+// Čtou se jen stránky, které obchody robotům dovolují: seznamy knih podle série a autora a stránky jednotlivých knih, vyhledávání ne.
+// Skrytý list Ceny má pro každou hlídanou knihu jeden řádek. Řádky začínající zavináčem si pamatují adresy sérií v obchodech.
+var LIST_CENY = 'Ceny', DEN = 24 * HODINA;
+var OBCHODY = { mar: 'https://www.martinus.cz', dob: 'https://www.knihydobrovsky.cz', kos: 'https://www.kosmas.cz', kb: 'https://knihobot.cz' };
+var STRANKA_KNIHY = {
+  Kniha: { mar: 'kniha', dob: 'kniha', kos: 'knihy', kb: 'g' }, Ebook: { mar: 'e-kniha', dob: 'e-kniha', kos: 'eknihy' }, Audiokniha: { mar: 'audiokniha', dob: 'audiokniha(?:-mp3)?', kos: 'audioknihy' }
+};
+var obchodStav = {}, mapyWebu = {}; // jen pro jedno spuštění
+function slug_(s) { return holy_(s).replace(/ /g, '-'); }
+
+// Stáhne víc stránek najednou. Obchod, který třikrát po sobě neodpoví, se v tomhle spuštění už nezkouší.
+function stahni_(adresy) {
+  var ven = {}, ptat = [];
+  adresy.forEach(function (u) { var o = obchodUrl_(u), s = obchodStav[o] || (obchodStav[o] = { vypadky: 0 }); if (u && ven[u] === undefined) { ven[u] = null; if (s.vypadky < 3) ptat.push(u); } });
+  for (var i = 0; i < ptat.length; i += 8) {
+    var cast = ptat.slice(i, i + 8), odp;
+    try { odp = UrlFetchApp.fetchAll(cast.map(function (u) { return { url: u, muteHttpExceptions: true }; })); } catch (e) { // jedna nedostupná adresa shodí celou várku
+      odp = cast.map(function (u) { try { return UrlFetchApp.fetch(u, { muteHttpExceptions: true }); } catch (x) { return null; } });
+    }
+    odp.forEach(function (r, j) {
+      var s = obchodStav[obchodUrl_(cast[j])], kod = r ? r.getResponseCode() : 0;
+      if (kod === 200) { ven[cast[j]] = r.getContentText('UTF-8'); s.vypadky = 0; s.ok = true; } else if (kod === 404 || kod === 410) { ven[cast[j]] = ''; s.vypadky = 0; } else { s.vypadky++; s.chyba = kod ? 'odpověděl chybou ' + kod : 'neodpověděl'; }
+    });
+  }
+  return ven; // text, '' když stránka není, null při výpadku
+}
+function obchodUrl_(u) { for (var o in OBCHODY) if (String(u).indexOf(OBCHODY[o] + '/') === 0) return o; return ''; }
+
+// Položky ze seznamů: { nazev, cena, sklad: 2 skladem | 1 na objednání | 0 není, url, jazyk, dil }
+function polozkyDob_(t) {
+  return String(t || '').split('data-productinfo=').slice(1).map(function (c) {
+    var i = cisty_(c.slice(0, 1600)), h = /href="(\/[\w-]+\/[\w-]+-\d+)"/.exec(c), n = /"name"\s*: (.*),\s*\n?\s*"price"/.exec(i), p = /"price"\s*: ([\d.]+)/.exec(i), a = /"available"\s*: ([^,]*),/.exec(i), au = /"brand"\s*: ([^\n]*),\s*\n/.exec(i);
+    if (!h || !n || !p) return null;
+    var s = holy_(a && a[1]);
+    return { nazev: n[1], autor: au ? au[1] : '', cena: Math.round(+p[1]), sklad: s === 'skladem' ? 2 : /dodavatel|predobjed/.test(s) ? 1 : 0, url: OBCHODY.dob + h[1] };
+  }).filter(Boolean);
+}
+function polozkyMar_(t) {
+  var v = [];
+  String(t || '').split('<div class="mj-product').slice(1).forEach(function (c) {
+    var n = /link--product link-card[^>]*>([^<]*)</.exec(c), j = /class="d-inline badge"[^>]*title="([^"]*)"/.exec(c), d = /title="([\d.,]+)\. díl série/.exec(c), au = /<ul class="[^"]*list-inline--delimited" title="([^"]*)"/.exec(c);
+    if (!n) return;
+    c.split('class="list__item').slice(1).forEach(function (f) {
+      var h = /<a href="(\/[\w-]+\/[\w-]+)"/.exec(f), p = /format__price">\s*([\d\s\u00a0]+)Kč/.exec(f.replace(/&nbsp;/g, ' ')), s = /pointer-help">([^<]*)</.exec(f);
+      if (h && p) v.push({ nazev: cisty_(n[1]), autor: au ? cisty_(au[1]) : '', cena: +p[1].replace(/\D/g, ''), sklad: skladMar_(s && s[1]), url: OBCHODY.mar + h[1], jazyk: j ? j[1] : '', dil: d ? d[1] : '' });
+    });
+  });
+  return v;
+}
+function skladMar_(s) { s = holy_(s); return /^(skladem|ihned)/.test(s) ? 2 : /^(do|vice|predobj)/.test(s) ? 1 : 0; }
+function polozkyKos_(t) {
+  var v = [], m, re = /<h3 class="g-item__title">\s*<a href="(\/(?:knihy|eknihy|audioknihy)\/\d+\/[^"]+)"[^>]*>\s*([^<]+?)\s*<\/a>/g;
+  while ((m = re.exec(t || ''))) v.push({ nazev: cisty_(m[2]), url: OBCHODY.kos + m[1] });
+  return v;
+}
+function polozkyKb_(t) {
+  return String(t || '').split(/<a [^>]*href="(?=https:\/\/knihobot\.cz\/g\/\d+")/).slice(1).map(function (c) {
+    var h = /^[^"]+/.exec(c), n = /<img alt="([^"]*)"/.exec(c.slice(0, 6000));
+    return n ? { nazev: cisty_(n[1]), url: h[0] } : null;
+  }).filter(Boolean);
+}
+// Stránka jedné knihy, cena a sklad jsou ve strukturovaných datech pro vyhledávače.
+function produkt_(t) {
+  var m, re = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g;
+  while ((m = re.exec(t || ''))) {
+    if (!/"offers"/.test(m[1])) continue;
+    var j = null, x = m[1];
+    try { j = JSON.parse(x); } catch (e) { /* Kosmas má v datech čárky navíc, stačí jednotlivá pole */ }
+    var o = j && [].concat(j.offers || [])[0], p = o ? o.price : (/"price"\s*:\s*"?([\d.]+)/.exec(x) || [])[1], a = o ? o.availability : (/"availability"\s*:\s*"([^"]*)"/.exec(x) || [])[1];
+    if (!p) continue;
+    var jaz = />\s*jazyk:?\s*<\/dt>\s*<dd[^>]*>(?:\s|<[^>]*>)*([^<]*)/i.exec(t);
+    return { nazev: j ? cisty_(j.name) : '', jazyk: jaz ? holy_(jaz[1]) : '', cena: Math.round(+p), sklad: /InStock|LimitedAvail|OnlineOnly/.test(a) ? 2 : /PreOrder|BackOrder|PreSale/.test(a) ? 1 : 0, isbn: isbn13_(j && (j.gtin13 || j.isbn) || (/"(?:gtin13|isbn)"\s*:\s*"([^"]*)"/.exec(x) || [])[1] || '') };
+  }
+  return null;
+}
+function isbn13_(s) {
+  s = isbn_(s).toUpperCase();
+  if (s.length !== 10) return s;
+  for (var i = 0, c = 0, z = '978' + s.slice(0, 9); i < 12; i++) c += z[i] * (i % 2 ? 3 : 1);
+  return z + (10 - c % 10) % 10;
+}
+
+// Jak moc název v obchodě odpovídá knize: 3 stejný, 2 stejný začátek a stejná čísla, 0 jiná kniha.
+var NENI_KNIHA = /\bbox\b|\bset\b|komplet|kolekce|souborne|balicek|poskozen|omalov|kalendar|sberatelsk|deluxe/;
+function cisla_(h) { return (h.match(/\d+/g) || []).map(Number).join(); }
+function sediNazev_(f, p) {
+  var a = holy_(f.nazev), b = holy_(p.nazev).replace(/ (light novel|novel|brozovana|pevna vazba)$/, '').replace(/ vol (?=\d+$)/, ' '), rada = holy_(f.serie), dil = String(f.dil || '');
+  if (!a || !b || (NENI_KNIHA.test(b) && !NENI_KNIHA.test(a))) return 0;
+  if (/\bmanga\b/.test(b) && !/\bmanga\b/.test(a)) return 0; // román a jeho komiksová verze
+  if (a === b) return 3;
+  // „Berserk 5“ a „5. díl série Berserk“ jsou totéž, první díl bývá bez čísla.
+  if (dil && rada && cislo_(dil) > 0 && (b === rada + ' ' + holy_(dil) || (b === rada && cislo_(dil) === 1)) && a.indexOf(rada) === 0) return 3;
+  if (cisla_(a) !== cisla_(b)) return 0;
+  var kratsi = a.length < b.length ? a : b, delsi = kratsi === a ? b : a;
+  if (kratsi.length > 5 && delsi.indexOf(kratsi + ' ') === 0) return 2;
+  // Série před názvem: „Robert Hunter: Zloba“.
+  if (rada && (b === rada + ' ' + a || a === rada + ' ' + b)) return 3;
+  return 0;
+}
+// Stránka knihy už je vybraná ze seznamu, za názvem na ní ale bývá i podtitul.
+function sediStranka_(f, p) { var a = holy_(f.nazev), b = holy_(p.nazev); return !!sediNazev_(f, p) || b.indexOf(a + ' ') === 0 || a.indexOf(b + ' ') === 0; }
+function cizojazycna_(f) { var i = isbn13_(f.isbn); return !!i && !/^97880/.test(i) && !CESKA.test(f.dk || ''); }
+function sediJazyk_(f, p) { return cizojazycna_(f) ? /angli/.test(p.jazyk || '') : !p.jazyk; }
+function format1_(f) { return formaty_(f.format || 'Kniha').split(', ')[0]; }
+function sediFormat_(f, o, url) { var x = (STRANKA_KNIHY[format1_(f)] || {})[o]; return !!x && new RegExp('/' + x + '(/|$)').test(url.slice(OBCHODY[o].length)); }
+// Nejlepší položka ze seznamu: nejdřív shoda názvu, pak skladem, pak nižší cena.
+function vyber_(f, o, polozky, krome) {
+  var nej = null;
+  polozky.forEach(function (p) {
+    if ((krome || []).indexOf(p.url) >= 0 || !sediFormat_(f, o, p.url) || !sediJazyk_(f, p)) return;
+    var s = sediNazev_(f, p);
+    if (!s || (p.dil && f.dil && s < 3 && cislo_(p.dil) !== cislo_(f.dil))) return;
+    var b = s * 1e6 + (p.sklad || 0) * 1e5 - (p.cena || 0);
+    if (!nej || b > nej.b) nej = { p: p, b: b, s: s };
+  });
+  return nej;
+}
+
+function mapa_(u) { return u in mapyWebu ? mapyWebu[u] : (mapyWebu[u] = stahni_([u])[u] || ''); }
+function najdiVMape_(t, zacatek, konec) {
+  var i = t.indexOf(zacatek), v = [];
+  for (; i >= 0; i = t.indexOf(zacatek, i + 1)) { var h = t.slice(t.lastIndexOf('>', i) + 1, t.indexOf('<', i)); if (konec.test(h)) v.push(h); }
+  return v;
+}
+// Kde má obchod knihy téhle série nebo autora. Hledá se jednou, pak se adresy pamatují; co se nenašlo, zkusí se za dva týdny znovu.
+function adresySerie_(knihy) {
+  var f = knihy[0].f, serie = slug_(f.serie), autori = [], a = { kdy: Date.now(), mar: [], dob: [], kos: [], kb: [] };
+  knihy.forEach(function (z) { var s = slug_(String(z.f.autor || '').split(',')[0]); if (s && autori.indexOf(s) < 0) autori.push(s); });
+  if (serie) { a.mar.push(OBCHODY.mar + '/seria/' + serie); a.kb.push(OBCHODY.kb + '/serie/' + serie); }
+  autori.slice(0, 3).forEach(function (s) { a.mar.push(OBCHODY.mar + '/authors/' + s); });
+  if (serie) a.dob = najdiVMape_(mapa_(OBCHODY.dob + '/sitemap/sitemap_serie0.xml'), '/serie/' + serie + '-', new RegExp('/serie/' + serie + '-\\d+$')).slice(0, 3);
+  if (!a.dob.length) {
+    var casti = []; for (var i = 0; i < 16; i++) casti.push(OBCHODY.dob + '/sitemap/sitemap_author' + i + '.xml');
+    var chybi = casti.filter(function (u) { return !(u in mapyWebu); }), t = stahni_(chybi);
+    chybi.forEach(function (u) { mapyWebu[u] = t[u] || ''; });
+    autori.slice(0, 3).forEach(function (s) { casti.forEach(function (u) { a.dob = a.dob.concat(najdiVMape_(mapyWebu[u], '/autori/' + s + '-', new RegExp('/autori/' + s + '-\\d+$'))); }); });
+    a.dob = a.dob.slice(0, 3);
+  }
+  autori.slice(0, 3).forEach(function (s) { a.kos = a.kos.concat(najdiVMape_(mapa_(OBCHODY.kos + '/sitemap_Authors.xml'), '/' + s + '/', new RegExp('/autor/\\d+/' + s + '/$'))); });
+  if (!a.kos.length) { // autor v seznamu není, vede k němu některá z jeho knih
+    for (var k = 0; k < knihy.length && !a.kos.length; k++) {
+      var s = slug_(knihy[k].f.nazev), h = s && najdiVMape_(mapa_(OBCHODY.kos + '/sitemap.xml'), '/' + s + '/', new RegExp('/knihy/\\d+/' + s + '/$'))[0];
+      if (!h) continue;
+      var stranka = stahni_([h])[h] || '', m, re = /href="(\/autor\/\d+\/([^"\/]+)\/)"/g;
+      while ((m = re.exec(stranka))) if (autori.indexOf(m[2].replace(/\./g, '')) >= 0 || kmeny_(f.autor).some(function (x) { return holy_(m[2]).indexOf(x) >= 0; })) { a.kos.push(OBCHODY.kos + m[1]); break; }
+    }
+  }
+  for (var o in OBCHODY) if (!a[o].length && obchodStav[o] && obchodStav[o].vypadky) a.kdy = 0; // při výpadku hledat příště znovu
+  return a;
+}
+
+// Zjistí nabídky pro knihy jedné série (nebo jednoho autora). Vrací { id: { nabidky, zkuseno: { obchod: true } } }.
+function nabidkySerie_(knihy, a, stare) {
+  var ven = {}, polozky = { mar: [], dob: [], kos: [], kb: [] }, ted = Date.now(), zkuseno = {};
+  knihy.forEach(function (z) { ven[z.id] = { n: [], zkuseno: zkuseno, x: ((stare[z.id] || {}).x || []).slice(-12) }; });
+  var pridej = function (z, o, p) { ven[z.id].n.push({ o: o, c: p.cena, s: p.sklad, u: p.url, k: ted }); };
+  var nema = function (o) { return knihy.filter(function (z) { return !ven[z.id].n.some(function (n) { return n.o === o; }); }); };
+  var nacti = function (o, adresy, fn) { var t = stahni_(adresy); adresy.forEach(function (u) { if (t[u] === null) return; zkuseno[o] = true; polozky[o] = polozky[o].concat(fn(t[u])); }); return t; };
+
+  // Martinus: série, další strany a teprve potom autoři. Cena i sklad jsou přímo v seznamu.
+  var hledej = function () { nema('mar').forEach(function (z) { var v = vyber_(z.f, 'mar', polozky.mar); if (v) pridej(z, 'mar', v.p); }); };
+  for (var i = 0; i < a.mar.length && nema('mar').length; i++) {
+    var t = nacti('mar', [a.mar[i]], polozkyMar_)[a.mar[i]], dalsi = {}, m, re = /href="(\/l\?(?:series|authors)%5B0%5D=\d+&amp;page=(\d+))"/g;
+    hledej();
+    var stran = 1;
+    while ((m = re.exec(t || ''))) { stran = Math.max(stran, +m[2]); dalsi.vzor = m[1]; }
+    if (dalsi.vzor && nema('mar').length) {
+      var strany = [];
+      for (var s = 2; s <= Math.min(stran, 6); s++) strany.push(OBCHODY.mar + cisty_(dalsi.vzor).replace(/page=\d+/, 'page=' + s));
+      nacti('mar', strany, polozkyMar_); hledej();
+    }
+  }
+  // Knihy Dobrovský: seznam ukazuje jen část, stránka jedné knihy ale vypíše další od stejného autora.
+  nacti('dob', a.dob, polozkyDob_);
+  // Slovenské vydání má často stejný název a v seznamu se nepozná. Novou adresu proto jednou ověří stránka knihy, odmítnuté se pamatují.
+  var zeSeznamu = function () {
+    for (var kolo = 0; kolo < 4; kolo++) {
+      var overit = [];
+      nema('dob').forEach(function (z) {
+        var v = !cizojazycna_(z.f) && vyber_(z.f, 'dob', polozky.dob, ven[z.id].x);
+        if (!v) return;
+        if (((stare[z.id] || {}).n || []).some(function (n) { return n.u === v.p.url; })) pridej(z, 'dob', v.p); else overit.push([z, v.p]);
+      });
+      if (!overit.length) return;
+      var t = stahni_(overit.map(function (x) { return x[1].url; }));
+      overit.forEach(function (x) {
+        var k = t[x[1].url], p = k && produkt_(k);
+        if (k === null) { delete zkuseno.dob; ven[x[0].id].x.push(x[1].url); vypadlo.push([x[0].id, x[1].url]); return; }
+        if (p && ((x[0].f.isbn && p.isbn === isbn13_(x[0].f.isbn)) || (/^cestina/.test(p.jazyk) && sediStranka_(x[0].f, p)))) pridej(x[0], 'dob', x[1]); else ven[x[0].id].x.push(x[1].url);
+      });
+    }
+  }, vypadlo = []; // co se jen nepodařilo stáhnout, se mezi odmítnuté nepočítá
+  zeSeznamu();
+  if (nema('dob').length && a.dob.length) {
+    var mame = knihy.filter(function (z) { return nema('dob').indexOf(z) < 0; }).pop(), od = mame && ven[mame.id].n.filter(function (n) { return n.o === 'dob'; })[0].u;
+    if (!od) { var prvni = polozky.dob.filter(function (p) { return sediFormat_(knihy[0].f, 'dob', p.url); })[0]; od = prvni && prvni.url; }
+    if (od) { nacti('dob', [od], polozkyDob_); zeSeznamu(); }
+  }
+  // Kosmas a Knihobot: seznam dá adresu knihy, cenu její stránka.
+  nacti('kos', a.kos, polozkyKos_); nacti('kb', a.kb, polozkyKb_);
+  var stranky = [];
+  knihy.forEach(function (z) {
+    ['kos', 'kb'].forEach(function (o) {
+      var v = vyber_(z.f, o, polozky[o]), znama = v ? v.p.url : ((stare[z.id] || {}).n || []).filter(function (n) { return n.o === o; }).map(function (n) { return n.u; })[0];
+      if (znama && !cizojazycna_(z.f)) stranky.push([z, o, znama]);
+    });
+  });
+  var texty = stahni_(stranky.map(function (x) { return x[2]; }));
+  stranky.forEach(function (x) { var p = produkt_(texty[x[2]]); if (texty[x[2]] !== null) zkuseno[x[1]] = true; else delete zkuseno[x[1]]; if (p && (!p.nazev || sediStranka_(x[0].f, p)) && !/^(sloven|anglic|nemec)/.test(p.jazyk)) { p.url = x[2]; pridej(x[0], x[1], p); } });
+  vypadlo.forEach(function (v) { var x = ven[v[0]].x; x.splice(x.indexOf(v[1]), 1); });
+  return ven;
+}
+
+// ---- Uložení a slevy ----
+function listCeny_(ss) {
+  var s = ss.getSheetByName(LIST_CENY);
+  if (!s) {
+    s = ss.insertSheet(LIST_CENY, ss.getNumSheets());
+    s.getRange('A:C').setNumberFormat('@');
+    s.getRange(1, 1, 1, 3).setValues([['id', 'kdy', 'ceny z e-shopů (needitovat, zapisuje appka)']]);
+    s.hideSheet();
+  }
+  return s;
+}
+function ctiCeny_(ss) {
+  var s = ss.getSheetByName(LIST_CENY), o = {};
+  if (s && s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 3).getValues().forEach(function (r, i) {
+    try { if (r[0]) { o[r[0]] = JSON.parse(r[2]); o[r[0]].kdy = +r[1]; o[r[0]].radek = i + 2; } } catch (e) { /* poškozený řádek se načte znovu */ }
+  });
+  return o;
+}
+function ulozCeny_(nove) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), zamek = LockService.getScriptLock();
+  zamek.waitLock(25000);
+  try {
+    var s = listCeny_(ss), n = s.getLastRow(), kde = {}, pridat = [], ted = Date.now();
+    if (n > 1) s.getRange(2, 1, n - 1, 1).getValues().forEach(function (r, i) { kde[r[0]] = i + 2; });
+    for (var id in nove) {
+      var x = {}; for (var p in nove[id]) if (p !== 'kdy' && p !== 'radek') x[p] = nove[id][p];
+      var r = [id, String(id[0] === '@' ? nove[id].kdy : ted), JSON.stringify(x)];
+      if (kde[id]) s.getRange(kde[id], 1, 1, 3).setValues([r]); else pridat.push(r);
+    }
+    if (pridat.length) s.getRange(Math.max(n, 1) + 1, 1, pridat.length, 3).setValues(pridat);
+  } finally { SpreadsheetApp.flush(); zamek.releaseLock(); }
+}
+// Nové nabídky doplní ke starým. Obchod, který teď neodpověděl, si nechá minulou cenu. Do nabídek použitých knih se sleva nepočítá.
+function slozCeny_(stara, r) {
+  var n = r.n.concat(((stara || {}).n || []).filter(function (x) { return !r.zkuseno[x.o] && Date.now() - x.k < 7 * DEN; }));
+  var ven = { n: n, x: r.x, b: ((stara || {}).b || []).slice() }, den = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
+  var nove = n.filter(function (x) { return x.o !== 'kb'; }), min = function (v) { return v.length ? Math.min.apply(null, v.map(function (x) { return x.c; })) : 0; };
+  var dnes = min(nove), kKoupi = min(nove.filter(function (x) { return x.s; })), drive = ven.b.filter(function (x) { return x[0] !== den; });
+  // Obvyklá cena = prostřední z nejlepších cen za poslední měsíc. Slevu poznáme, až když ji máme aspoň ze tří dnů.
+  if (drive.length >= 3 && kKoupi) {
+    var c = drive.map(function (x) { return x[1]; }).sort(function (a, b) { return a - b; }), obvykle = c[Math.floor(c.length / 2)];
+    if (kKoupi <= obvykle * 0.88 && obvykle - kKoupi >= 25) ven.sl = { z: obvykle, c: kKoupi, od: stara && stara.sl ? stara.sl.od : Date.now() };
+  }
+  ven.b = dnes ? drive.concat([[den, dnes]]).slice(-30) : drive;
+  return ven;
+}
+
+function hlidat_(z) { return z.f.vlast === 'Koupit' && !!z.f.nazev; }
+function klicCen_(f) { return holy_(f.serie) || holy_(f.autor) || holy_(f.nazev); }
+function zpracujCeny_(knihy, stare) {
+  var klic = '@' + klicCen_(knihy[0].f), a = stare[klic], nove = {}, stari = a ? Date.now() - a.kdy : 1e15;
+  var uplne = a && a.mar.length && a.dob.length && a.kos.length;
+  if (!a || stari > (uplne ? 60 : 14) * DEN) { a = adresySerie_(knihy); nove[klic] = stare[klic] = a; }
+  var r = nabidkySerie_(knihy, a, stare);
+  knihy.forEach(function (z) { nove[z.id] = stare[z.id] = slozCeny_(stare[z.id], r[z.id]); });
+  ulozCeny_(nove);
+}
+// Každou knihu ke koupi projde jednou denně. Série jde vždycky celá, stačí na ni pár stránek.
+function ceny_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), stare = ctiCeny_(ss), skupiny = {}, ted = Date.now(), hotovo = 0, konec = Math.min(KONEC, ted + 90000);
+  obchodStav = {};
+  zive_().filter(hlidat_).forEach(function (z) { var k = klicCen_(z.f); (skupiny[k] = skupiny[k] || []).push(z); });
+  var nejstarsi = function (k) { return Math.min.apply(null, skupiny[k].map(function (z) { return (stare[z.id] || {}).kdy || 0; })); };
+  Object.keys(skupiny).map(function (k) { return [nejstarsi(k), k]; }).filter(function (x) { return ted - x[0] > 20 * HODINA; }).sort(function (a, b) { return a[0] - b[0]; })
+    .some(function (x) { if (Date.now() > konec) return true; zpracujCeny_(skupiny[x[1]], stare); hotovo++; return false; });
+  zapisObchody_();
+  if (hotovo && !Object.keys(obchodStav).some(function (o) { return obchodStav[o].ok; })) throw new Error('Žádný e-shop teď neodpovídá.');
+  return 0;
+}
+// Který obchod naposledy nešel přečíst, ukáže appka v Nastavení.
+function zapisObchody_() {
+  var P = PropertiesService.getScriptProperties(), v = JSON.parse(P.getProperty('obchody') || '{}');
+  for (var o in obchodStav) if (o && obchodStav[o].ok) delete v[o]; else if (o && obchodStav[o].chyba) v[o] = obchodStav[o].chyba;
+  P.setProperty('obchody', JSON.stringify(v));
+}
+function cenyVen_(ss, od) {
+  var c = ctiCeny_(ss), v = [], kdy = +od || 0;
+  for (var id in c) if (id[0] !== '@' && c[id].kdy > (+od || 0)) { v.push([id, c[id].n, c[id].sl || 0]); kdy = Math.max(kdy, c[id].kdy); }
+  return { kdy: kdy, c: v };
+}
+// Na požádání z appky: knihy z knihovny podle id (uloží se), nebo jedna nezařazená podle údajů (jen vrátí nabídky).
+function cenyHned_(d) {
+  obchodStav = {}; hlidejVypadek = false;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (d.kniha) {
+    var f = {}; ['nazev', 'autor', 'serie', 'dil', 'isbn', 'dk', 'format'].forEach(function (p) { f[p] = String(d.kniha[p] || '').slice(0, 300); });
+    if (!f.nazev) throw new Error('Kniha nemá název.');
+    var z = { id: 'x', f: f };
+    var r = nabidkySerie_([z], adresySerie_([z]), {});
+    zapisObchody_();
+    return { n: r.x.n };
+  }
+  var ids = [].concat(d.id || []).map(String), skupiny = {}, stare = ctiCeny_(ss), konec = Date.now() + 60000;
+  zive_().filter(function (z) { return ids.indexOf(z.id) >= 0; }).slice(0, 60).forEach(function (z) { var k = klicCen_(z.f); (skupiny[k] = skupiny[k] || []).push(z); });
+  Object.keys(skupiny).forEach(function (k) { if (Date.now() < konec) zpracujCeny_(skupiny[k], stare); });
+  zapisObchody_();
+  return { ceny: cenyVen_(ss, d.od) };
+}
+// Pro oznámení v telefonu: co je teď ve slevě.
+function slevy_() {
+  var c = ctiCeny_(SpreadsheetApp.getActiveSpreadsheet());
+  return zive_().filter(function (z) { return hlidat_(z) && c[z.id] && c[z.id].sl; }).map(function (z) { return { id: z.id, nazev: z.f.nazev, c: c[z.id].sl.c, z: c[z.id].sl.z, od: c[z.id].sl.od }; });
 }

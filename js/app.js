@@ -62,7 +62,7 @@ function stitek(b) {
   return t ? `<span class="stitek ${barva(J.zapujcena(b) ? 'Zapůjčeno' : b.vlast)}">${e(t)}</span>` : '';
 }
 function karta(b) {
-  const s = b[LIDE[ja()].stav], st = J.zapujcena(b) ? ['Zapůjčeno', 'Zapůjčeno'] : STUHY[b.vlast] && [STUHY[b.vlast], b.vlast];
+  const s = b[LIDE[ja()].stav], sl = sleva(b), st = sl ? [`−${Math.round((1 - sl.c / sl.z) * 100)} %`, 'Sleva'] : J.zapujcena(b) ? ['Zapůjčeno', 'Zapůjčeno'] : STUHY[b.vlast] && [STUHY[b.vlast], b.vlast];
   return `<a class="karta" href="#/kniha/${e(b.id)}" aria-label="${e(b.nazev)}, ${e(b.autor)}">${obal(b, nemam(b) ? 'nemam' : '')}
     ${st ? `<span class="stuha ${barva(st[1])}">${st[0]}</span>` : ''}${s === 'Přečteno' ? `<span class="fajfka">${I.fajfka}</span>` : ''}${s === 'Rozečteno' ? '<span class="ctu"></span>' : ''}${formaty(b).join() !== 'Kniha' ? `<span class="fmt jen" title="${e(formaty(b).map(fmt).join(' a '))}">${formaty(b).map((f) => FMT[f]?.[1] || '').join('')}</span>` : ''}</a>`;
 }
@@ -152,6 +152,7 @@ function domu() {
   if (pozor) h += `<a class="pozor" href="#/nastaveni">${I.info}<span>${e(pozor)}</span>${I.vpravo}</a>`;
   const kody = odlozene();
   if (kody.length) h += `<section class="rada"><header><h2>Kódy k dohledání</h2></header><div class="cipy" style="padding:0 var(--okraj)">${kody.map((i) => cip(i, false, `dohledat:${i}`)).join('')}</div></section>`;
+  h += rada('Teď ve slevě', veSleve().map((b) => ({ b })), '#/koupit');
   const cte = k.filter((b) => b[p.stav] === 'Rozečteno');
   if (cte.some((b) => b.id !== tip?.[0].id)) h += rada('Rozečtené', cte.map((b) => ({ b })));
   h += rada('Další díl čeká doma', dalsi.filter((b) => !nemam(b)).map((b) => ({ b })));
@@ -296,10 +297,11 @@ function koupit() {
   const rady = J.serie(D.seznam()), chce = (b) => ['TBR', 'Rozečteno'].includes(b[LIDE[ja()].stav]);
   // Navrch jde, co navazuje na poslední přečtený díl.
   const dalsi = new Set([...rady.values()].map((s) => J.dalsiDil(s, ja())?.id));
-  const sk = [['Na řadě ve čtení', k.filter((b) => dalsi.has(b.id))], ['Chceš číst', k.filter((b) => !dalsi.has(b.id) && chce(b))], ['Ostatní, co chybí v poličce', k.filter((b) => !dalsi.has(b.id) && !chce(b))]];
-  const cena = k.reduce((s, b) => s + (J.kc(b.cena) || 0), 0), bez = k.filter((b) => J.kc(b.cena) === null).length;
-  return ram('koupit', `<h1 class="nadpis">Koupit</h1><p class="info">${knih(k.length)}${cena ? `, známé ceny dají ${cena.toLocaleString('cs')} Kč` : ''}${bez ? `. U ${bez} cena chybí.` : ''}</p>
-    ${sk.map(([n, x]) => (x.length ? `<section class="rada"><header><h2>${n}</h2></header><div class="radky">${x.map((b) => `<div class="radek"><a href="#/kniha/${e(b.id)}">${obal(b)}</a><a href="#/kniha/${e(b.id)}" style="text-decoration:none"><h3>${e(b.nazev)}</h3><small>${e(b.autor)}${popisDilu(b)}</small><small>${J.kc(b.cena) ? J.kc(b.cena) + ' Kč' : ''}${b.vlast === 'Čeká na dodání' ? ' na cestě' : ''}</small></a>
+  const zbyva = k.filter((b) => !sleva(b));
+  const sk = [['Teď ve slevě', veSleve()], ['Na řadě ve čtení', zbyva.filter((b) => dalsi.has(b.id))], ['Chceš číst', zbyva.filter((b) => !dalsi.has(b.id) && chce(b))], ['Ostatní, co chybí v poličce', zbyva.filter((b) => !dalsi.has(b.id) && !chce(b))]];
+  const nej = k.map((b) => J.nejlevnejsi(D.cenyKnihy(b.id))?.c || J.kc(b.cena)), cena = nej.reduce((s, c) => s + (c || 0), 0), bez = nej.filter((c) => !c).length;
+  return ram('koupit', `<h1 class="nadpis">Koupit</h1><p class="info">${knih(k.length)}${cena ? `, nejlevněji dohromady ${korun(cena)} bez poštovného` : ''}${bez ? `. U ${bez} cena chybí.` : ''}</p>
+    ${sk.map(([n, x]) => (x.length ? `<section class="rada"><header><h2>${n}</h2></header><div class="radky">${x.map((b) => `<div class="radek"><a href="#/kniha/${e(b.id)}">${obal(b)}</a><div><a href="#/kniha/${e(b.id)}" style="text-decoration:none"><h3>${e(b.nazev)}</h3><small>${e(b.autor)}${popisDilu(b)}</small>${b.vlast === 'Čeká na dodání' ? '<small>na cestě</small>' : ''}</a>${b.vlast === 'Koupit' ? cenovka(b) : ''}</div>
       <button class="tlac" data-akce="koupeno:${e(b.id)}">Mám ji</button></div>`).join('')}</div></section>` : '')).join('') || '<div class="prazdno"><p>Nic nechybí.</p></div>'}
     ${brzy().length ? `<section class="rada"><header><h2>Teprve vyjde</h2></header><div class="radky">${brzy().map(radekKnihy).join('')}</div></section>` : ''}`);
 }
@@ -340,6 +342,7 @@ function nastaveni() {
       ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="qr">${qr ? 'Schovat kód' : 'Propojit další telefon'}</button></div>${qr ? `<div class="qr">${qr}</div><p>Vyfoť kód fotoaparátem v druhém telefonu a otevři odkaz. Stačí jednou. Kód nikomu jinému neukazuj, otevírá celou knihovnu.</p><button class="tlac" data-akce="sdilet">Radši poslat odkaz</button>` : ''}`
     : '<form class="form" style="padding:0" data-form="spojit"><label>Odkaz ke knihovně<input name="odkaz" autocomplete="off" placeholder="https://…#klic=…"></label><button class="tlac bila">Propojit</button></form>'}</section>
     ${instalace ? '<section><h2>Ikona na ploše</h2><p>Knihovna se pak otevírá jako běžná aplikace.</p><button class="tlac cerv" data-akce="instalovat">Přidat na plochu</button></section>' : ''}
+    <section><h2>Upozornění na slevy</h2><p>${D.umiOznameni() ? 'Když knížka z nákupního seznamu zlevní, telefon dá vědět, i když je appka zavřená. Kontroluje to zhruba dvakrát denně.' : 'Tenhle prohlížeč oznámení při zavřené appce neumí. Slevy uvidíš na úvodní stránce a v Koupit.'}</p>${D.umiOznameni() ? `<button class="tlac ${D.maOznameni() ? '' : 'cerv'}" data-akce="oznameni">${D.maOznameni() ? 'Vypnout upozornění' : 'Zapnout upozornění'}</button>` : ''}</section>
     ${automatika()}
     ${D.stav.katalog ? `<section><p>Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}</p></section>` : ''}
     <section><p>Obálky a popisy: <a href="https://www.databazeknih.cz" target="_blank" rel="noopener">Databáze knih</a> a <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</p></section></div>`);
@@ -353,11 +356,68 @@ function automatika() {
   if (!a) return '';
   const { rady, varovani } = J.hlidac(a);
   return `<section><h2>Automatika na pozadí</h2><p class="${varovani ? 'zle' : ''}">${varovani ? e(varovani) : `Běží sama každou hodinu, appka u toho otevřená být nemusí. Naposledy ${cas(a.pozadi)}.`}</p>
-    <ul class="prace">${rady.map((r) => `<li class="${r.zle ? 'zle' : ''}"><span>${r.nazev}</span><span>${r.ok ? cas(r.ok) : 'ještě neproběhlo'}</span>${r.chyba ? `<small>Poslední pokus se nepovedl, zkusí se znovu. ${e(r.chyba)}</small>` : ''}</li>`).join('')}</ul></section>
+    <ul class="prace">${rady.map((r) => `<li class="${r.zle ? 'zle' : ''}"><span>${r.nazev}</span><span>${r.ok ? cas(r.ok) : 'ještě neproběhlo'}</span>${r.chyba ? `<small>Poslední pokus se nepovedl, zkusí se znovu. ${e(r.chyba)}</small>` : ''}</li>`).join('')}</ul>${Object.entries(a.obchody || {}).filter(([o]) => J.OBCHODY[o]).map(([o, ch]) => `<p>${J.OBCHODY[o].nazev} teď ${e(ch)}, platí poslední známé ceny.</p>`).join('')}</section>
     <section><h2>Zálohy k obnovení</h2>${obnova ? `<p>${obnova.knih ? `Ze zálohy ${denZalohy(obnova.kdy)} se vrátí ${knih(obnova.knih)}.${obnova.zustane ? ` ${knih(obnova.zustane)} z pozdější doby ${obnova.zustane === 1 ? 'zůstane' : 'zůstanou'}.` : ''} Dnešní stav se napřed uloží, takže to jde vzít zpátky.` : `Záloha ${denZalohy(obnova.kdy)} je stejná jako dnešní stav.`}</p>
       <div class="dvoj">${obnova.knih ? '<button class="tlac cerv" data-akce="obnovit">Obnovit</button>' : ''}<button class="tlac" data-akce="zaloha:">Zpátky</button></div>`
     : a.zalohy.length ? `<p>Vyber den, ke kterému se má knihovna vrátit. Nic se nezmění, dokud to nepotvrdíš.</p><div class="cipy">${[...a.zalohy].reverse().map(([kdy, n, pred]) => `<button class="cip" data-akce="zaloha:${e(kdy)}">${denZalohy(kdy)}, ${knih(n)}${pred ? ', před obnovou' : ''}</button>`).join('')}</div>` : '<p>První záloha se teprve uloží.</p>'}</section>`;
 }
+
+// ---- Kde koupit ----
+const OB = J.OBCHODY, korun = (n) => `${n.toLocaleString('cs')}\u00a0Kč`;
+const SKLAD = ['vyprodáno', 'na objednání', 'skladem'];
+const sleva = (b) => (b.vlast === 'Koupit' ? D.slevaKnihy(b.id) : null);
+const regal = new Map(); // cena opsaná v knihkupectví, jen do zavření appky
+const odkazKoupit = (x, trida, obsah, popis) => `<a class="${trida}" href="${e(x.u)}" target="_blank" rel="noopener noreferrer" aria-label="${e(popis)}">${obsah}</a>`;
+function verdikt(n, id) {
+  const v = J.porovnej(n, regal.get(id));
+  if (!v) return '';
+  const { x } = v, kde = `${OB[x.o].nazev} ji má za ${korun(x.c)}${x.celkem > x.c ? `, s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : ' a poštovné je zdarma'}`;
+  if (v.co === 'hned') return `<b class="ano">Kup ji tady${v.rozdil ? `, ušetříš ${korun(v.rozdil)}` : ''}.</b> ${kde}.${v.vetsi >= 20 ? ` Online se vyplatí, jen když objednáš víc knih a poštovné odpadne, pak o ${korun(v.vetsi)}.` : ''}`;
+  if (v.co === 'stejne') return `<b class="ano">Vyjde to skoro nastejno, klidně ji vezmi hned.</b> ${kde}.`;
+  return `<b class="ne">Radši ji objednej, ušetříš ${korun(v.rozdil)}.</b> ${kde}.`;
+}
+const radekObchodu = (x) => `<li>${odkazKoupit(x, `obchod ${x.s ? '' : 'neni'}`, `<span><b>${OB[x.o].nazev}</b><small>${x.pouzita ? 'použitá, ' : ''}${SKLAD[x.s]}</small></span><span class="kc"><b>${korun(x.c)}</b><small>${x.s ? (x.celkem > x.c ? `s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : 'poštovné zdarma') : ''}</small></span>${I.ven}`, `${OB[x.o].nazev}, ${korun(x.c)}, otevřít e-shop`)}</li>`;
+// n = nabídky, id = klíč pro cenu z regálu, b = kniha
+function nabidkyHtml(n, id, b) {
+  const k = J.nabidky(n), jdou = k.filter((x) => x.s), ne = k.filter((x) => !x.s), isbn = J.normIsbn(b.isbn), hledej = encodeURIComponent(isbn || `${b.nazev} ${b.autor || ''}`), cizi = isbn && !isbn.startsWith('97880') && !b.dk;
+  const jinde = `<p class="jinde">${cizi ? `<a href="https://www.amazon.de/s?k=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na Amazon.de</a>` : `<a href="https://www.zbozi.cz/hledani/?q=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na Zboží.cz</a>`}</p>`;
+  return `${jdou.length ? `<ul class="obchody">${jdou.map(radekObchodu).join('')}</ul>` : `<p class="info">${ne.length ? 'V hlídaných e-shopech je vyprodaná.' : 'V hlídaných e-shopech není.'}</p>`}
+    ${ne.length && jdou.length ? `<p class="jinde">Vyprodáno: ${ne.map((x) => OB[x.o].nazev).join(', ')}</p>` : ''}${jdou.length ? '' : jinde}
+    ${jdou.some((x) => !x.pouzita) ? `<label class="udaj regal">V knihkupectví stojí<input inputmode="numeric" maxlength="5" placeholder="cena" data-regal="${e(id)}" value="${regal.get(id) || ''}"> Kč</label><p class="verdikt" data-verdikt="${e(id)}" aria-live="polite">${verdikt(n, id)}</p>` : ''}`;
+}
+function kdeKoupit(b) {
+  if (b.vlast !== 'Koupit') return '';
+  const n = D.cenyKnihy(b.id), sl = sleva(b), kdy = Math.max(0, ...(n || []).map((x) => x.k)), hleda = D.zjistujeCeny([b.id]);
+  const dalsich = b.serie ? D.seznam().filter((x) => x.vlast === 'Koupit' && J.klicSerie(x.serie) === J.klicSerie(b.serie)).length : 0;
+  return `<div class="cast koupe"><h2>Kde koupit${sl ? `<span class="sleva">Sleva, běžně ${korun(sl.z)}</span>` : ''}</h2>
+    ${n ? nabidkyHtml(n, b.id, b) : hleda ? '' : `<p class="info">${D.cenyZkuseno(b.id) ? 'Ceny se teď nepodařilo zjistit.' : 'Ceny se ještě nezjišťovaly.'}</p>`}
+    ${hleda ? '<p class="info">Zjišťuju ceny, chvíli to trvá…</p>' : `<p class="jinde"><button data-akce="ceny:${e(b.id)}">${kdy ? `Ceny z ${cas(kdy)}, zjistit znovu` : n ? 'Zkusit znovu' : 'Zjistit ceny'}</button></p>`}
+    ${dalsich > 1 ? `<a class="tlac" href="#/rada/${encodeURIComponent(J.klicSerie(b.serie))}">${I.kosik}Koupit sérii z jednoho e-shopu (${dilu(dalsich)})</a>` : ''}</div>`;
+}
+// Chybějící díly série z jednoho obchodu. Díly se dají odškrtnout, řádek obchodu rozbalí odkazy na jednotlivé knihy.
+const vynechane = new Set(), otevrene = new Set();
+let rozbalenyObchod = '';
+const cisloNeboNazev = (b) => (b.dil ? `${b.dil}. díl` : b.nazev);
+function koupitSerii(s) {
+  const dily = s.dily.filter((b) => b.vlast === 'Koupit');
+  if (!dily.length) return '';
+  const chci = dily.filter((b) => !vynechane.has(b.id)), k = J.kosiky(chci, D.cenyKnihy), ids = dily.map((b) => b.id), nezname = dily.filter((b) => !D.cenyKnihy(b.id)), hleda = D.zjistujeCeny(ids);
+  const nikde = chci.filter((b) => D.cenyKnihy(b.id) && !k.some((x) => x.ma.some((m) => m.b.id === b.id)));
+  const radek = (x) => {
+    const klic = `${s.klic}|${x.o}`, je = rozbalenyObchod === klic, o = OB[x.o];
+    return `<li><button class="obchod" data-akce="obchod:${e(klic)}" aria-expanded="${je}"><span><b>${o.nazev}</b><small>${o.pouzite ? 'použité, ' : ''}${x.chybi.length ? `${x.ma.length} ${chci.length < 5 ? 'ze' : 'z'} ${chci.length} dílů` : chci.length > 1 ? 'všechny díly' : 'má ho'}${x.objednat ? `, ${x.objednat} na objednání` : ''}</small></span><span class="kc"><b>${o.odhad && x.post ? 'asi ' : ''}${korun(x.celkem)}</b><small>${x.post ? `z toho poštovné ${o.odhad ? 'asi ' : ''}${x.post} Kč` : 'poštovné zdarma'}</small></span><span class="sip"></span></button>
+      ${je ? `<div class="kosik"><p class="info">Otevři díly jeden po druhém a v e-shopu je dej do košíku.</p>${x.ma.map((m) => odkazKoupit(m, `polozka ${otevrene.has(m.u) ? 'bylo' : ''}`, `<span>${otevrene.has(m.u) ? '✓ ' : ''}${e(cisloNeboNazev(m.b))}${m.b.dil && !m.b.nazev.includes(m.b.dil) ? ` <small>${e(m.b.nazev)}</small>` : ''}</span><b>${korun(m.c)}</b>${I.ven}`, `${m.b.nazev}, ${korun(m.c)}, otevřít e-shop`)).join('')}
+        ${x.chybi.map((b) => { const j = J.nejlevnejsi(D.cenyKnihy(b.id)); return j ? odkazKoupit(j, 'polozka jinde', `<span>${e(cisloNeboNazev(b))} <small>tady není, má ho ${OB[j.o].nazev}${j.pouzita ? ' (použitý)' : ''}</small></span><b>${korun(j.c)}</b>${I.ven}`, `${b.nazev}, ${OB[j.o].nazev}, ${korun(j.c)}`) : ''; }).join('')}
+        ${x.post && OB[x.o].zdarma - x.suma <= 250 ? `<p class="info">Do dopravy zdarma chybí ${korun(OB[x.o].zdarma - x.suma)}.</p>` : ''}</div>` : ''}</li>`;
+  };
+  return `<div class="cast koupe"><h2>Koupit z jednoho e-shopu</h2>
+    ${dily.length > 1 ? `<div class="cipy">${dily.map((b) => cip(b.dil || b.nazev, !vynechane.has(b.id), `vynech:${e(b.id)}`, 'maly')).join('')}</div>` : ''}
+    ${k.length ? `<ul class="obchody">${k.map(radek).join('')}</ul>` : chci.length && !hleda && !nezname.length ? '<p class="info">Tyhle díly teď žádný hlídaný e-shop nemá.</p>' : ''}
+    ${nikde.length && k.length ? `<p class="jinde">Nikde není: ${nikde.map((b) => e(cisloNeboNazev(b))).join(', ')}</p>` : ''}
+    ${hleda ? '<p class="info">Zjišťuju ceny, chvíli to trvá…</p>' : nezname.length ? `<p class="jinde"><button data-akce="ceny:${ids.map(e).join(':')}">Zjistit ceny ${nezname.length < dily.length ? 'zbylých dílů' : 'dílů'}</button></p>` : ''}</div>`;
+}
+const cenovka = (b) => { const x = J.nejlevnejsi(D.cenyKnihy(b.id)), sl = sleva(b); return x ? odkazKoupit(x, `cenovka ${sl ? 'sl' : ''}`, `<b>${korun(x.c)}</b> ${OB[x.o].nazev}${x.pouzita ? ', použitá' : ''}${sl ? `, běžně ${korun(sl.z)}` : ''} ${I.ven}`, `${b.nazev}, koupit za ${korun(x.c)}, ${OB[x.o].nazev}`) : ''; };
+const veSleve = () => D.seznam().filter(sleva).sort((a, b) => sleva(b).od - sleva(a).od);
 
 // ---- Karta knihy a série ----
 const mujStav = (b) => `<span class="stavek ${barva(b[LIDE[ja()].stav])}">${e(b[LIDE[ja()].stav])}</span>`;
@@ -399,6 +459,7 @@ function strKniha(id) {
       ${b.vlast === 'Čeká na vydání' ? `<label class="udaj">Vyjde<input type="date" value="${e(b.vyjde)}" data-pole="${e(id)}:vyjde"></label>` : ''}
       ${J.jeDoma(b) ? `<label class="udaj zaskrt b-zapujceno"><input type="checkbox" data-zapujc="${e(id)}" ${b.zapujc ? 'checked' : ''}>Zapůjčeno</label>${b.zapujc ? `<label class="udaj">Zapůjčeno komu<input value="${e(b.komu)}" placeholder="Jméno" maxlength="80" autocomplete="off" data-pole="${e(id)}:komu"></label>` : ''}` : ''}</div>
     <div class="cast"><h2>Formát <small style="font-weight:400;color:var(--tlum)">může jich být víc</small></h2><div class="cipy">${FORMATY.map((v) => cip(fmt(v), formaty(b).includes(v), `format:${e(id)}:${v}`, 'maly')).join('')}</div></div>
+    ${kdeKoupit(b)}
     ${poznamka('Moje poznámka', b[LIDE[p].pozn], `${id}:${LIDE[p].pozn}`)}
     ${b.anot ? `<div class="cast"><p class="anot krat" data-akce="rozbal">${e(b.anot)}</p></div>` : ''}
     ${b.pozn ? `<div class="cast"><h2>Poznámka</h2><p class="anot">${e(b.pozn)}</p></div>` : ''}
@@ -419,7 +480,7 @@ function strRada(klic) {
   const c = s.dily.filter((b) => b[LIDE[ja()].stav] === 'Přečteno').length, d = J.dalsiDil(s, ja());
   const chybi = s.dily.filter((b) => b.vlast === 'Koupit').length;
   return `<div class="desky">${zahlavi(s.dily[0], s.nazev, `<div class="meta"><span>${dilu(s.dily.length)}</span><span>máš přečteno ${c}</span>${chybi ? `<span>chybí ${chybi}</span>` : ''}</div>`)}
-    ${d ? `<div class="cast"><a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil ? d.dil + '. díl' : d.nazev)}</a></div>` : ''}${hromadne(s)}${poznamkaSerie(s)}${dily(s, '', true)}
+    ${d ? `<div class="cast"><a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil ? d.dil + '. díl' : d.nazev)}</a></div>` : ''}${koupitSerii(s)}${hromadne(s)}${poznamkaSerie(s)}${dily(s, '', true)}
     <div class="cast"><button class="tlac" data-akce="venku:${e(s.nazev.trim())}">${I.lupa}Najít další díly na internetu</button></div></div>`;
 }
 
@@ -454,7 +515,7 @@ function strSken() {
     const b = D.kniha(s.kniha);
     const veta = s.otazka ? 'Je to tahle kniha z vaší knihovny?' : nemam(b) ? `V knihovně je jako „${b.vlast}“` : 'Tuhle už máte';
     v = `<p class="hlaska">${e(veta)}</p><div class="hlava">${obal(b)}<div><h2>${e(b.nazev)}</h2><p class="meta">${e(b.autor)}${popisDilu(b)}</p><p class="meta">${format(b)}${mujStav(b)}${stitek(b)}</p></div></div>
-      ${s.otazka ? '' : `${tlacitka(b, ['TBR', 'Rozečteno', 'Přečteno'])}${poleData(b)}`}
+      ${s.otazka ? '' : `${tlacitka(b, ['TBR', 'Rozečteno', 'Přečteno'])}${poleData(b)}${kdeKoupit(b)}`}
       <div class="dvoj">${s.otazka ? `<button class="tlac cerv" data-akce="sken-ano">Ano, je to ona</button><button class="tlac" data-akce="sken-jina">Ne, je to jiná</button>`
       : `<button class="tlac bila" data-akce="sken-otevri">Otevřít kartu</button><button class="tlac" data-akce="sken-dal">Skenovat další</button>`}</div>`;
   } else if (s.udaje) v = strNavrh();
@@ -466,7 +527,7 @@ function strSken() {
 // ---- Nalezená kniha, která v knihovně není. Dokud člověk nepotvrdí zařazení, nikam se nezapisuje. ----
 let navrh = null; // { u: údaje, vlast, stav, kdy: '' (neví se) | 'dnes' | 'jindy', datum, formaty, vyjde }
 let posledniVolba = null; // Při skenování celé poličky se další kniha předvyplní stejně jako předchozí uložená.
-const novyNavrh = (u) => { navrh = { u, vlast: '', stav: 'TBR', kdy: '', datum: '', formaty: ['Kniha'], vyjde: '', ...(sken && posledniVolba) }; };
+const novyNavrh = (u) => { regal.delete('navrh'); navrh = { u, vlast: '', stav: 'TBR', kdy: '', datum: '', formaty: ['Kniha'], vyjde: '', ...(sken && posledniVolba) }; };
 const datumNavrhu = (n) => (n.stav !== 'Přečteno' ? '' : n.kdy === 'dnes' ? J.dnes() : n.kdy === 'jindy' ? J.zIso(n.datum) : '');
 function strNavrh() {
   const { u, vlast, stav } = navrh, src = u.nahled || u.obalka;
@@ -479,10 +540,15 @@ function strNavrh() {
     ${stav === 'Přečteno' ? volba('Kdy přečteno', 'kdy', ['', 'dnes', 'jindy'], (v) => ({ '': 'Nevím', dnes: 'Dnes', jindy: 'Jiný den' })[v], maly) : ''}
     ${stav === 'Přečteno' && navrh.kdy === 'jindy' ? `<div class="cast"><label class="udaj">Přečteno dne<input type="date" id="navrh-datum" max="${J.naIso(J.dnes())}" value="${e(navrh.datum)}"></label></div>` : ''}
     <div class="ulozit"><button class="tlac cerv" data-akce="navrh-uloz" ${vlast ? '' : 'disabled'}>${vlast ? `Uložit: ${e(vlast)}, ${e(stav)}` : 'Vyber vlastnictví'}</button><button class="tlac" data-akce="navrh-ne">Nepřidávat</button></div>
-    ${volba('Formát', 'formaty', FORMATY, fmt, maly)}
+    ${porovnaniNavrhu()}${volba('Formát', 'formaty', FORMATY, fmt, maly)}
     ${u.anot ? `<p class="anot krat" data-akce="rozbal">${e(u.anot)}</p>` : ''}<div class="cast tagy">${tagy(u)}</div>
     <p class="info">Dokud neuložíš, nic se nezapíše.${u.isbn ? ` ISBN ${e(u.isbn)}.` : ''}${u.dk ? ` <a href="${e(u.dk)}" target="_blank" rel="noopener">Databáze knih</a>` : ''}</p>
     <div class="dvoj"><button class="tlac" data-akce="navrh-uprav">Upravit údaje</button></div>`;
+}
+// Kniha, kterou v knihovně nemáte: ceny se zjistí až na klepnutí, při skenování poličky doma by zdržovaly.
+function porovnaniNavrhu() {
+  const { ceny, u } = navrh;
+  return `<div class="cast koupe"><h2>Ceny v e-shopech</h2>${ceny?.n ? nabidkyHtml(ceny.n, 'navrh', u) : ceny?.hleda ? '<p class="info">Zjišťuju ceny, chvíli to trvá…</p>' : `${ceny ? `<p class="info">${e(ceny.chyba)}</p>` : ''}<button class="tlac" data-akce="navrh-ceny">${I.kosik}${ceny ? 'Zkusit znovu' : 'Kde ji koupit nejlevněji'}</button>`}</div>`;
 }
 const kresliNavrh = () => { if (sken) { const y = $('.nalez')?.scrollTop; kresliSken(); $('.nalez').style.animation = 'none'; $('.nalez').scrollTop = y; } else kresliVse(); };
 
@@ -656,7 +722,7 @@ function kresliVse(zachovej = true) {
     if (!sken) { sken = { rezim: 'kamera', prirad: q.get('k') }; kresliSken(); }
   } else if (sken) { sken = null; posledniVolba = null; S.zastav(); $('.sken-ob')?.remove(); }
   const co = hlavni === 'kniha' ? () => strKniha(zb.join('/')) : hlavni === 'rada' ? () => strRada(zb.join('/')) : hlavni === 'najit' ? () => strNajit(zb.join('/')) : null;
-  if (co && zachovej && !list.hidden && (document.activeElement?.dataset?.pole || (document.activeElement?.id === 'hq' && document.activeElement.value !== dotaz))) { /* rozepsané pole se nesmí přepsat */ } else if (co) {
+  if (co && zachovej && !list.hidden && (document.activeElement?.dataset?.pole || document.activeElement?.dataset?.regal || (document.activeElement?.id === 'hq' && document.activeElement.value !== dotaz))) { /* rozepsané pole se nesmí přepsat */ } else if (co) {
     const y = zachovej && !list.hidden ? list.scrollTop : hlavni === 'najit' ? posuny[c] || 0 : 0;
     list.innerHTML = co(); list.hidden = false; list.scrollTop = y;
     if (zachovej) $('.desky').style.animation = 'none';
@@ -664,7 +730,9 @@ function kresliVse(zachovej = true) {
     if (!formular) { formular = { id: zb[0] || '', b: zb[0] ? D.kniha(zb[0]) : { zanr: 'Romantasy', format: 'Kniha', vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR' } }; }
     if (!$('form[data-form^=kniha]', list)) { list.innerHTML = strForm(formular.b || {}, formular.id); list.hidden = false; list.scrollTop = 0; }
   } else { list.hidden = true; list.innerHTML = ''; }
-  if (hlavni === 'sken' && zachovej && sken?.rezim === 'nalez' && sken.kniha) kresliNavrh();
+  if (hlavni === 'sken' && zachovej && sken?.rezim === 'nalez' && sken.kniha && !document.activeElement?.dataset?.regal) kresliNavrh();
+  const kniha = hlavni === 'kniha' ? D.kniha(zb.join('/')) : null; // čerstvě přidaná na nákupní seznam nečeká na hodinovou automatiku
+  if (kniha?.vlast === 'Koupit' && !D.cenyKnihy(kniha.id) && !D.cenyZkuseno(kniha.id) && D.spojeni.je && navigator.onLine) D.zjistiCeny([kniha.id]).catch(() => {});
   if (hlavni !== 'form') formular = null;
   if (!['sken', 'najit', 'form'].includes(hlavni)) navrh = null;
   if (zachovej && fokus) [...document.querySelectorAll('[data-akce]')].find((x) => x.dataset.akce === fokus)?.focus({ preventScroll: true });
@@ -715,6 +783,24 @@ const AKCE = {
   najit() { const q = filtr.q; if (q.trim().length > 1) hledejVenku(q); else { dotaz = ''; jdi('#/najit'); setTimeout(() => $('#hq')?.focus(), 60); } },
   znovu() { const k = cesta()[0].slice(6); if (nalezy.get(k)?.knihy.length) nacti(k, true); else nalezy.delete(k); kresliVse(); },
   'dalsi-nalezy'() { nacti(cesta()[0].slice(6), true); kresliVse(); },
+  async ceny(...ids) {
+    ids = ids.filter((x) => typeof x === 'string' && x);
+    if (!navigator.onLine) return toast('Bez signálu se ceny zjistit nedají');
+    try { await D.zjistiCeny(ids); } catch (x) { toast(x.name === 'TimeoutError' ? 'Trvá to moc dlouho, zkus to za chvíli' : 'Ceny se teď nepodařilo zjistit'); }
+    return undefined;
+  },
+  vynech(id) { if (!vynechane.delete(id)) vynechane.add(id); kresliVse(); },
+  obchod(klic) { rozbalenyObchod = rozbalenyObchod === klic ? '' : klic; kresliVse(); },
+  async 'navrh-ceny'() {
+    const n = navrh;
+    n.ceny = { hleda: true }; kresliNavrh();
+    try { n.ceny = { n: await D.cenyNove({ ...cista(n.u), format: n.formaty[0] }) }; } catch { n.ceny = { chyba: navigator.onLine ? 'Ceny se teď nepodařilo zjistit.' : 'Bez signálu se ceny zjistit nedají.' }; }
+    if (navrh === n) kresliNavrh();
+  },
+  async oznameni() {
+    try { if (D.maOznameni()) await D.vypniOznameni(); else { await D.zapniOznameni(); toast('Upozornění na slevy jsou zapnutá'); } } catch (x) { toast(x.message); }
+    kresliVse();
+  },
   'navrh-presto'() { navrh.presto = true; kresliNavrh(); },
   'navrh-ne'() { if (sken) { zapomen(sken.isbn); dalSken('Nic se nezapsalo'); } else { navrh = null; zavri(); } },
   navrh(pole, v) {
@@ -782,6 +868,8 @@ const AKCE = {
 function dalSken(text, zpet) { toast(text, zpet); navrh = null; sken = { rezim: 'kamera' }; kresliSken(); }
 
 document.addEventListener('click', (ev) => {
+  const polozka = ev.target.closest('.kosik a.polozka');
+  if (polozka) { otevrene.add(polozka.href); setTimeout(kresliVse, 300); }
   const el = ev.target.closest('[data-akce]');
   if (!el) { if (ev.target === list) zavri(); return; }
   const [a, ...p] = el.dataset.akce.split(':');
@@ -802,6 +890,7 @@ addEventListener('pagehide', dopis);
 document.addEventListener('visibilitychange', () => { if (document.hidden) dopis(); });
 document.addEventListener('input', (ev) => {
   if (ev.target.dataset.pole) ulozPole(ev.target, 800);
+  if (ev.target.dataset.regal) { const id = ev.target.dataset.regal; regal.set(id, J.kc(ev.target.value)); $(`[data-verdikt="${id}"]`).innerHTML = verdikt(id === 'navrh' ? navrh.ceny.n : D.cenyKnihy(id), id); }
   if (ev.target.id === 'q') { filtr.q = ev.target.value; obnovKnihy(); } });
 document.addEventListener('change', async (ev) => {
   const t = ev.target;

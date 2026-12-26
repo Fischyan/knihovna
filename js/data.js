@@ -75,11 +75,50 @@ export async function uprav(id, pole) {
 }
 export const pridej = (pole) => uprav(noveId(), { vlast: 'Koupeno', format: 'Kniha', kStav: 'TBR', yStav: 'TBR', pridano: Date.now(), ...pole });
 
+// ---- Ceny z e-shopů ----
+const ceny = { kdy: 0, c: {} };
+try { Object.assign(ceny, JSON.parse(localStorage.ceny || '{}')); } catch { /* stáhnou se znovu */ }
+export const cenyKnihy = (id) => ceny.c[id]?.[0];
+export const slevaKnihy = (id) => ceny.c[id]?.[1] || null; // { z: obvyklá, c: teď, od }
+function prijmiCeny(o) {
+  if (!o?.c.length) return;
+  for (const [id, n, sl] of o.c) ceny.c[id] = [n, sl];
+  ceny.kdy = o.kdy;
+  try { localStorage.ceny = JSON.stringify(ceny); } catch { /* plné úložiště, zůstanou do zavření */ }
+}
+const zjistuju = new Set(), zkuseno = new Set();
+export const zjistujeCeny = (ids) => ids.some((id) => zjistuju.has(id));
+export const cenyZkuseno = (id) => zkuseno.has(id);
+export async function zjistiCeny(ids) {
+  ids.forEach((id) => { zjistuju.add(id); zkuseno.add(id); });
+  ohlas();
+  try { prijmiCeny((await volej('ceny', { id: ids, od: ceny.kdy }, 120000)).ceny); } finally { ids.forEach((id) => zjistuju.delete(id)); ohlas(); }
+}
+export const cenyNove = async (kniha) => (await volej('ceny', { kniha }, 60000)).n;
+
+// Upozornění na slevy posílá sw.js i při zavřené appce. Na localStorage nedosáhne, adresu má proto v odděleném úložišti.
+const OZNAMENI = 'knihovna-oznameni';
+export const umiOznameni = () => 'Notification' in window && 'serviceWorker' in navigator && 'PeriodicSyncManager' in window;
+export const maOznameni = () => umiOznameni() && Notification.permission === 'granted' && localStorage.oznameni === '1';
+export async function zapniOznameni() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Oznámení jsou v telefonu zakázaná. Povol je u téhle appky v nastavení.');
+  const r = await navigator.serviceWorker.ready;
+  try { await r.periodicSync.register('slevy', { minInterval: 12 * 36e5 }); } catch { throw new Error('Nejdřív si dej knihovnu na plochu telefonu, pak to půjde zapnout.'); }
+  const videno = Object.fromEntries(Object.entries(ceny.c).filter(([, x]) => x[1]).map(([id, x]) => [id, x[1].c]));
+  await (await caches.open(OZNAMENI)).put('nastaveni', new Response(JSON.stringify({ url: spojeni.url, klic: spojeni.klic, videno })));
+  localStorage.oznameni = '1';
+}
+export async function vypniOznameni() {
+  localStorage.removeItem('oznameni');
+  await caches.delete(OZNAMENI);
+  await (await navigator.serviceWorker.ready).periodicSync.unregister('slevy').catch(() => {});
+}
+
 // ---- Propojení ----
 export const spojeni = {
   get url() { return localStorage.url || ''; },
   get klic() { return localStorage.klic || ''; },
-  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; },
+  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; },
   get je() { return !!(this.url && this.klic); },
 };
 
@@ -109,7 +148,7 @@ async function srovnejTed() {
   stav.sync = 'běží'; ohlas();
   try {
     const poslane = [...fronta].map(([id, f]) => ({ id, f: { ...f } }));
-    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane });
+    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy });
     const dotcene = [];
     for (const { id, f } of poslane) {
       const cekajici = fronta.get(id);
@@ -132,6 +171,7 @@ async function srovnejTed() {
     localStorage.srovnano = Date.now();
     stav.sync = 'hotovo'; stav.chyba = '';
     if (fronta.size) srovnejBrzy(300);
+    prijmiCeny(o.ceny);
     stav.katalog = o.katalog || '';
     if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
     doplnDily(poslane.filter(({ f }) => f.pridano || f.serie || f.dk).map(({ id }) => id));

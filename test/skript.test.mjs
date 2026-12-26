@@ -401,3 +401,59 @@ test('popis z Databáze knih je bez odkazu celý text, i u starších knih', () 
   const html = stranaDK('a-1', 'První', 1) + "<p class='new2 odtop'>Začátek <span>a konec.</span><a href='#' id='1' class='show_hide_more ll' bid='1'>... celý text</a></p>";
   assert.equal(s.ctx.rozeberDK_(html).anot, 'Začátek a konec.');
 });
+
+// ---- Ceny v e-shopech ----
+const M = 'https://www.martinus.cz', kusMar = (nazev, cena, sklad, url, jazyk = '') => `<div class="mj-product"><a class="link--product link-card">${nazev}</a>${jazyk ? `<span class="d-inline badge" title="${jazyk}"></span>` : ''}<li class="list__item"><a href="${url}"><span class="format__price"> ${cena}&nbsp;Kč</span><span class="pointer-help">${sklad}</span></li></div>`;
+function sCenami() {
+  const w = { ceny: [350, 360], sklad: 'Skladem', mar: 200, dotazu: [] };
+  w.fetch = (u) => {
+    w.dotazu.push(u);
+    if (u.startsWith(M) && w.mar !== 200) return { ...odp('x'), getResponseCode: () => w.mar };
+    if (u === `${M}/seria/rada`) return odp(kusMar('Řada 1', 99, 'Skladem', '/9-sk/kniha', 'slovenština') + kusMar('Řada 1', w.ceny[0], w.sklad, '/1-rada/kniha') + kusMar('Řada 2', w.ceny[1], 'Vyprodané', '/2-rada/kniha') + kusMar('Řada 1', 120, 'Skladem', '/1-rada/e-kniha'));
+    return odp('');
+  };
+  const s = spustSkript({ Katalog: [HL] }, { fetch: w.fetch }), klic = s.klic(), t = Date.now() - 1e6; s.ctx.KONEC = Infinity;
+  const kn = (id, f) => ({ id, f: Object.fromEntries(Object.entries({ autor: 'Eva Malá', serie: 'Řada', vlast: 'Koupit', format: 'Kniha', dk: 'https://www.databazeknih.cz/prehled-knihy/x-1', ...f }).map(([p, h]) => [p, [h, t]])) });
+  const post = (akce, d = {}) => s.post({ akce, klic, ...d });
+  post('sync', { od: 0, zmeny: [kn('a', { nazev: 'Řada 1', dil: '1' }), kn('b', { nazev: 'Řada 2', dil: '2' }), kn('c', { nazev: 'Řada 3', dil: '3', vlast: 'Koupeno' })] });
+  // Posune uložené ceny o den do minulosti, jako by skript běžel další den.
+  const den = () => { for (const r of s.sheets.Ceny.h.slice(1)) { const x = JSON.parse(r[2]); r[1] = String(+r[1] - 864e5); x.n?.forEach((n) => { n.k -= 864e5; }); x.b?.forEach((b) => { b[0] = new Date(Date.parse(b[0]) - 864e5).toISOString().slice(0, 10); }); r[2] = JSON.stringify(x); } };
+  return { ...s, w, post, den, ven: () => Object.fromEntries(post('sync', { od: 0, zmeny: [], ceny: 0 }).ceny.c.map((x) => [x[0], x])) };
+}
+test('ceny: hlídají se jen knihy ke koupi, slovenské vydání a e-kniha se nespletou', () => {
+  const s = sCenami(); s.ctx.ceny_(); const v = s.ven();
+  assert.deepEqual(Object.keys(v).sort(), ['a', 'b']);
+  assert.deepEqual(v.a[1].map((x) => [x.o, x.c, x.s, x.u]), [['mar', 350, 2, `${M}/1-rada/kniha`]]);
+  assert.equal(v.b[1][0].s, 0);
+  const pred = s.w.dotazu.length; s.ctx.ceny_(); assert.equal(s.w.dotazu.length, pred, 'týž den znovu ne');
+  assert.equal(s.sheets.Ceny.skryty, true);
+  assert.ok(!s.w.dotazu.some((u) => /hledani|search|\?q=/.test(u)));
+});
+test('ceny: starší appka o ceny nežádá a nedostane je, novější jen změny', () => {
+  const s = sCenami(); s.ctx.ceny_();
+  assert.equal(s.post('sync', { od: 0, zmeny: [] }).ceny, undefined);
+  const c = s.post('sync', { od: 0, zmeny: [], ceny: 0 }).ceny; assert.equal(c.c.length, 2);
+  assert.deepEqual(s.post('sync', { od: 0, zmeny: [], ceny: c.kdy }).ceny, { kdy: c.kdy, c: [] });
+  assert.ok(s.post('slevy', { klic: 'x' }).chyba);
+});
+test('ceny: sleva se ohlásí až po třech dnech dat, vyprodaná ne, a po zdražení zmizí', () => {
+  const s = sCenami(); s.w.ceny = [250, 360]; s.ctx.ceny_(); assert.deepEqual(s.post('slevy').slevy, []);
+  s.w.ceny = [350, 360]; const t = sCenami();
+  for (let i = 0; i < 3; i++) { t.ctx.ceny_(); t.den(); }
+  t.w.ceny = [250, 200]; t.ctx.ceny_();
+  assert.deepEqual(t.post('slevy').slevy.map((x) => [x.id, x.c, x.z]), [['a', 250, 350]]);
+  assert.equal(t.ven().a[2].z, 350);
+  t.den(); t.w.ceny = [345, 360]; t.ctx.ceny_(); assert.deepEqual(t.post('slevy').slevy, []);
+});
+test('ceny: nedostupný obchod si nechá poslední cenu a appka se o něm dozví', () => {
+  const s = sCenami(); s.ctx.ceny_(); s.den(); s.w.mar = 403; const nejde = () => { try { s.ctx.ceny_(); } catch (e) { assert.match(e.message, /e-shop/); } }; nejde();
+  assert.equal(s.ven().a[1][0].c, 350);
+  assert.match(s.post('sync', { od: 0, zmeny: [] }).automatika.obchody.mar, /403/);
+  for (let i = 0; i < 8; i++) { s.den(); nejde(); } assert.deepEqual(s.ven().a[1], []);
+  s.den(); s.w.mar = 200; s.ctx.ceny_(); assert.equal(s.ven().a[1][0].c, 350); assert.equal(s.post('sync', { od: 0, zmeny: [] }).automatika.obchody.mar, undefined);
+});
+test('ceny: na požádání hned, kniha mimo knihovnu se nikam nezapíše', () => {
+  const s = sCenami(), r = s.post('ceny', { id: ['a'], od: 0 }); assert.equal(r.ceny.c.length, 1); assert.equal(r.ceny.c[0][1][0].c, 350);
+  const h = JSON.stringify(s.sheets.Ceny.h), n = s.post('ceny', { kniha: { nazev: 'Řada 1', autor: 'Eva Malá', serie: 'Řada', dil: '1', format: 'Kniha' } });
+  assert.equal(n.n[0].c, 350); assert.equal(JSON.stringify(s.sheets.Ceny.h), h); assert.equal(s.post('sync', { od: 0, zmeny: [] }).knihy.length, 3);
+});
