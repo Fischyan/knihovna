@@ -29,6 +29,7 @@ const I = Object.fromEntries(Object.entries({
   svetlo: '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
   ven: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
   graf: '<path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/>',
+  zvonek: '<path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   hvezda: '<path d="M12 3l2.700 5.900 6.300.7-4.700 4.300 1.300 6.300L12 17l-5.600 3.200 1.300-6.300L3 9.600l6.300-.7z"/>',
   sync: '<path d="M4 11a8 8 0 0 1 14-4.500L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.500L4 15M4 20v-5h5"/>',
@@ -153,7 +154,7 @@ function domu() {
   if (pozor) h += `<a class="pozor" href="#/nastaveni">${I.info}<span>${e(pozor)}</span>${I.vpravo}</a>`;
   const kody = odlozene();
   if (kody.length) h += `<section class="rada"><header><h2>Kódy k dohledání</h2></header><div class="cipy" style="padding:0 var(--okraj)">${kody.map((i) => cip(i, false, `dohledat:${i}`)).join('')}</div></section>`;
-  h += rada('Teď ve slevě', veSleve().map((b) => ({ b })), '#/koupit');
+  h += rada('Hlídané knihy ve slevě', veSleve().filter(hlida).map((b) => ({ b })), '#/koupit');
   const cte = k.filter((b) => b[p.stav] === 'Rozečteno');
   if (cte.some((b) => b.id !== tip?.[0].id)) h += rada('Rozečtené', cte.map((b) => ({ b })));
   h += rada('Další díl čeká doma', dalsi.filter((b) => !nemam(b)).map((b) => ({ b })));
@@ -343,7 +344,7 @@ function nastaveni() {
       ${D.spojeni.je ? `<div class="dvoj"><button class="tlac" data-akce="srovnat">${I.sync}Srovnat teď</button><button class="tlac" data-akce="qr">${qr ? 'Schovat kód' : 'Propojit další telefon'}</button></div>${qr ? `<div class="qr">${qr}</div><p>Vyfoť kód fotoaparátem v druhém telefonu a otevři odkaz. Stačí jednou. Kód nikomu jinému neukazuj, otevírá celou knihovnu.</p><button class="tlac" data-akce="sdilet">Radši poslat odkaz</button>` : ''}`
     : '<form class="form" style="padding:0" data-form="spojit"><label>Odkaz ke knihovně<input name="odkaz" autocomplete="off" placeholder="https://…#klic=…"></label><button class="tlac bila">Propojit</button></form>'}</section>
     ${instalace ? '<section><h2>Ikona na ploše</h2><p>Knihovna se pak otevírá jako běžná aplikace.</p><button class="tlac cerv" data-akce="instalovat">Přidat na plochu</button></section>' : ''}
-    <section><h2>Upozornění na slevy</h2><p>${D.umiOznameni() ? 'Když knížka z nákupního seznamu zlevní, telefon dá vědět, i když je appka zavřená. Kontroluje to zhruba dvakrát denně.' : 'Tenhle prohlížeč oznámení při zavřené appce neumí. Slevy uvidíš na úvodní stránce a v Koupit.'}</p>${D.umiOznameni() ? `<button class="tlac ${D.maOznameni() ? '' : 'cerv'}" data-akce="oznameni">${D.maOznameni() ? 'Vypnout upozornění' : 'Zapnout upozornění'}</button>` : ''}</section>
+    <section><h2>Upozornění na slevy</h2><p>Hlásí se jen knihy, u kterých si to zapneš na jejich kartě tlačítkem Upozornit na slevu. ${D.umiOznameni() ? 'Telefon pak dá vědět, i když je appka zavřená. Kontroluje to zhruba dvakrát denně.' : 'Tenhle prohlížeč oznámení při zavřené appce neumí, slevu hlídané knihy uvidíš na úvodní stránce.'}</p>${hlidane().length ? `<ul class="hlidane">${hlidane().map((b) => `<li><a href="#/kniha/${e(b.id)}">${e(b.nazev)}</a><button data-akce="hlidat:${e(b.id)}" aria-label="Přestat hlídat ${e(b.nazev)}">Nehlídat</button></li>`).join('')}</ul>` : ''}${D.umiOznameni() ? `<button class="tlac ${D.maOznameni() ? '' : 'cerv'}" data-akce="oznameni">${D.maOznameni() ? 'Vypnout na tomhle telefonu' : 'Zapnout na tomhle telefonu'}</button>` : ''}</section>
     ${automatika()}
     ${D.stav.katalog ? `<section><p>Zápis do Katalogu se teď nepovedl: ${e(D.stav.katalog)}</p></section>` : ''}
     <section><p>Obálky, popisy a hodnocení: <a href="https://www.databazeknih.cz" target="_blank" rel="noopener">Databáze knih</a>, <a href="https://www.goodreads.com" target="_blank" rel="noopener">Goodreads</a> a <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</p></section></div>`);
@@ -392,6 +393,7 @@ function kdeKoupit(b) {
   const dalsich = b.serie ? D.seznam().filter((x) => x.vlast === 'Koupit' && J.klicSerie(x.serie) === J.klicSerie(b.serie)).length : 0;
   return `<div class="cast koupe"><h2>Kde koupit${sl ? `<span class="sleva">Sleva, běžně ${korun(sl.z)}</span>` : ''}</h2>
     ${n ? nabidkyHtml(n, b.id, b) : hleda ? '' : `<p class="info">${D.cenyZkuseno(b.id) ? 'Ceny se teď nepodařilo zjistit.' : 'Ceny se ještě nezjišťovaly.'}</p>`}
+    <button class="tlac hlidac ${hlida(b) ? 'je' : ''}" data-akce="hlidat:${e(b.id)}" aria-pressed="${hlida(b)}">${I.zvonek}${hlida(b) ? 'Hlídám slevu' : 'Upozornit na slevu'}</button>
     ${hleda ? '<p class="info">Zjišťuju ceny, chvíli to trvá…</p>' : `<p class="jinde"><button data-akce="ceny:${e(b.id)}">${kdy ? `Ceny z ${cas(kdy)}, zjistit znovu` : n ? 'Zkusit znovu' : 'Zjistit ceny'}</button></p>`}
     ${dalsich > 1 ? `<a class="tlac" href="#/rada/${encodeURIComponent(J.klicSerie(b.serie))}">${I.kosik}Koupit sérii z jednoho e-shopu (${dilu(dalsich)})</a>` : ''}</div>`;
 }
@@ -439,6 +441,9 @@ function koupitSerii(s) {
     ${hleda ? '<p class="info">Zjišťuju ceny, chvíli to trvá…</p>' : nezname.length ? `<p class="jinde"><button data-akce="ceny:${ids.map(e).join(':')}">Zjistit ceny ${nezname.length < dily.length ? 'zbylých dílů' : 'dílů'}</button></p>` : ''}</div>`;
 }
 const cenovka = (b) => { const x = J.nejlevnejsi(D.cenyKnihy(b.id)), sl = sleva(b); return x ? odkazKoupit(x, `cenovka ${sl ? 'sl' : ''}`, `<b>${korun(x.c)}</b> ${OB[x.o].nazev}${x.pouzita ? ', použitá' : ''}${sl ? `, běžně ${korun(sl.z)}` : ''} ${I.ven}`, `${b.nazev}, koupit za ${korun(x.c)}, ${OB[x.o].nazev}`) : ''; };
+// Upozornění na slevu si každý zapíná u jednotlivých knih, ostatní slevy jsou vidět jen v Koupit a u knihy.
+const hlida = (b) => b.vlast === 'Koupit' && !!b[LIDE[ja()]?.hlida];
+const hlidane = () => D.seznam().filter(hlida);
 const veSleve = () => D.seznam().filter(sleva).sort((a, b) => sleva(b).od - sleva(a).od);
 
 // ---- Karta knihy a série ----
@@ -718,6 +723,7 @@ function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch
 const STRANKY = { domu, hledat, serie: strSerie, koupit, prehled, nastaveni };
 function kresliVse(zachovej = true) {
   if (!D.spojeni.je && !D.seznam().length && cesta()[0] !== 'nastaveni') { list.hidden = true; document.body.classList.remove('zamek'); app.innerHTML = neznam(); return; }
+  if (ja() && D.seznam().length) D.ulozHlidane(hlidane().map((b) => b.id)).catch(() => {});
   if (!ja()) { list.hidden = true; document.body.classList.remove('zamek'); app.innerHTML = kdoCte(); return; }
   const [c, q] = cesta(), [hlavni, ...zb] = c.split('/');
   const prekryv = ['kniha', 'rada', 'form', 'sken', 'najit'].includes(hlavni);
@@ -821,6 +827,16 @@ const AKCE = {
     n.ceny = { hleda: true }; kresliNavrh();
     try { n.ceny = { n: await D.cenyNove({ ...cista(n.u), format: n.formaty[0] }) }; } catch { n.ceny = { chyba: navigator.onLine ? 'Ceny se teď nepodařilo zjistit.' : 'Bez signálu se ceny zjistit nedají.' }; }
     if (navrh === n) kresliNavrh();
+  },
+  async hlidat(id) {
+    const zapnout = !hlida(D.kniha(id));
+    // Na povolení se telefon zeptá sám u první hlídané knihy. Kniha se uloží hned, i kdyby se odpověď protáhla.
+    const povoleni = zapnout && D.umiOznameni() && !D.maOznameni() ? D.zapniOznameni().then(() => '', (x) => x.message) : '';
+    await D.uprav(id, { [LIDE[ja()].hlida]: zapnout ? 'Ano' : '' });
+    toast(!zapnout ? 'Tuhle knihu už nehlídám' : D.umiOznameni() ? 'Na slevu téhle knihy tě upozorním' : 'Slevu téhle knihy uvidíš na úvodní stránce');
+    const chyba = await povoleni;
+    if (chyba) toast(`Hlídám ji, ale jen v appce. ${chyba}`);
+    kresliVse();
   },
   async oznameni() {
     try { if (D.maOznameni()) await D.vypniOznameni(); else { await D.zapniOznameni(); toast('Upozornění na slevy jsou zapnutá'); } } catch (x) { toast(x.message); }

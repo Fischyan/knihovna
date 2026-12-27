@@ -16,14 +16,14 @@ const OZNAMENI = 'knihovna-oznameni';
 async function slevy() {
   const c = await caches.open(OZNAMENI), ulozene = await c.match('nastaveni');
   if (!ulozene) return;
-  const n = await ulozene.json();
+  const n = await ulozene.json(), h = await c.match('hlidane'), hlidane = h ? await h.json() : []; // hlásí se jen knihy, u kterých si to člověk zapnul
   const o = await (await fetch(n.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ akce: 'slevy', klic: n.klic }) })).json();
   if (!o.slevy) return;
-  const nove = o.slevy.filter((s) => !(s.id in n.videno) || s.c < n.videno[s.id]);
+  const nove = o.slevy.filter((s) => hlidane.includes(s.id) && (!(s.id in n.videno) || s.c < n.videno[s.id]));
   n.videno = Object.fromEntries(o.slevy.map((s) => [s.id, s.c]));
   if (nove.length) {
     const vic = nove.length > 1;
-    await self.registration.showNotification(vic ? `Zlevnilo ${nove.length} knih z nákupního seznamu` : `${nove[0].nazev} je ve slevě`, {
+    await self.registration.showNotification(vic ? `Zlevnily knihy, které hlídáš (${nove.length})` : `${nove[0].nazev} je ve slevě`, {
       body: vic ? nove.slice(0, 5).map((s) => `${s.nazev}: ${s.c} Kč`).join('\n') : `Teď ${nove[0].c} Kč, běžně ${nove[0].z} Kč.`,
       icon: 'ikona-192.png', tag: 'slevy', data: vic ? '#/koupit' : `#/kniha/${nove[0].id}`,
     });

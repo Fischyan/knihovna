@@ -1,8 +1,8 @@
 // Čistá logika bez prohlížeče: tvar záznamu, slučování změn, ISBN, řazení, série.
 
 export const LIDE = {
-  k: { jmeno: 'Kamča', cetl: 'přečetla', stav: 'kStav', datum: 'kDatum', pozn: 'kPozn', poznSerie: 'kPoznSerie' },
-  y: { jmeno: 'Yan', cetl: 'přečetl', stav: 'yStav', datum: 'yDatum', pozn: 'yPozn', poznSerie: 'yPoznSerie' },
+  k: { jmeno: 'Kamča', cetl: 'přečetla', stav: 'kStav', datum: 'kDatum', pozn: 'kPozn', poznSerie: 'kPoznSerie', hlida: 'kHlida' },
+  y: { jmeno: 'Yan', cetl: 'přečetl', stav: 'yStav', datum: 'yDatum', pozn: 'yPozn', poznSerie: 'yPoznSerie', hlida: 'yHlida' },
 };
 export const druhy = (p) => (p === 'k' ? 'y' : 'k');
 
