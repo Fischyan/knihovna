@@ -500,3 +500,13 @@ test('hodnocení: otevřená kniha ho dostane hned, bez odkazu a hlasů se nic n
   const s = sHodnocenim(); assert.equal(s.post('hodnoceni', { id: 'a', od: 0 }).hodnoceni.h[0][1].dk.p, 78);
   const p = sHodnocenim({ dk: '', isbn: '', nazev: 'Neznámá' }); p.ctx.hodnoceni_(); assert.deepEqual(p.ven(), {});
 });
+test('shrnutí na vyžádání: žádost se zapíše jednou, text od Clauda dojde do appky a pak už se neposílá', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); const sync = (o) => s.post('sync', { od: 0, zmeny: [], shrnuti: o }).shrnuti;
+  assert.ok(s.post('shrnuti', { id: 'neni' }).chyba);
+  assert.equal(s.post('shrnuti', { id: 'a' }).shrnuti.s.a, ''); s.post('shrnuti', { id: 'a' });
+  const h = s.sheets['Shrnutí'].h; assert.equal(h.length, 2); assert.equal(s.sheets['Shrnutí'].skryty, true);
+  assert.deepEqual(h[1].slice(0, 4), ['a', 'Koruna, Kiera Cassová', 'https://www.databazeknih.cz/prehled-knihy/x-1', `${GR}/book/show/1-x`]);
+  const ceka = sync(''); h[1][5] = 'Čtenáři chválí tempo.';
+  const v = sync(ceka.o); assert.equal(v.s.a, 'Čtenáři chválí tempo.'); assert.equal(sync(v.o), undefined);
+  assert.equal(s.post('sync', { od: 0, zmeny: [] }).shrnuti, undefined);
+});

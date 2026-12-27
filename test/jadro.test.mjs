@@ -117,3 +117,11 @@ test('hodnocení: průměr je z webů v procentech, web s pár hlasy ho nezkresl
   const m = J.hodnoceni({ gr: { p: 4.5, n: 4, u } }); assert.deepEqual([m.prumer, m.malo], [90, true]);
   assert.deepEqual(J.hodnoceni(undefined), { weby: [], prumer: 0, malo: false, shrnuti: '' });
 });
+test('shrnutí: vyžádané má přednost, požádat jde jen když chybí nebo je krátké', () => {
+  const h = (s) => J.hodnoceni({ dk: { p: 80, n: 50, u: 'https://x/' }, s });
+  assert.deepEqual(J.shrnuti(h(''), undefined), { text: '', claude: false, ceka: false, jdeZadat: true });
+  assert.equal(J.shrnuti(h('x'.repeat(400)), undefined).jdeZadat, false);
+  assert.deepEqual(J.shrnuti(h('krátké'), ''), { text: 'krátké', claude: false, ceka: true, jdeZadat: false });
+  assert.deepEqual(J.shrnuti(h('krátké'), 'Nové'), { text: 'Nové', claude: true, ceka: false, jdeZadat: false });
+  assert.equal(J.shrnuti(J.hodnoceni({}), undefined).jdeZadat, false);
+});

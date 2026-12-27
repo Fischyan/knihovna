@@ -398,11 +398,12 @@ function kdeKoupit(b) {
 const hlasu = (n) => (n < 1e4 ? n.toLocaleString('cs') : n < 1e6 ? `${Math.round(n / 1e3)}\u00a0tis.` : `${(n / 1e6).toLocaleString('cs', { maximumFractionDigits: 1 })}\u00a0mil.`);
 const znamka = (b) => { const { prumer, malo } = J.hodnoceni(D.hodnoceniKnihy(b.id)); return prumer && !malo ? `<button class="znamka" data-akce="khodnoceni" aria-label="Čtenáři hodnotí ${prumer} %, ukázat podrobnosti">${I.hvezda}${prumer} %</button>` : ''; };
 function ctenari(b) {
-  const h = J.hodnoceni(D.hodnoceniKnihy(b.id)), hleda = D.zjistujeHodnoceni(b.id);
-  if (!h.weby.length && !h.shrnuti) return hleda ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zjišťuju, co na ni říkají čtenáři…</p></div>' : D.hodnoceniKnihy(b.id) ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zatím ji nikdo nehodnotil.</p></div>' : '';
+  const h = J.hodnoceni(D.hodnoceniKnihy(b.id)), hleda = D.zjistujeHodnoceni(b.id), s = J.shrnuti(h, D.shrnutiKnihy(b.id));
+  if (!h.weby.length && !s.text && !s.ceka) return hleda ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zjišťuju, co na ni říkají čtenáři…</p></div>' : D.hodnoceniKnihy(b.id) ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zatím ji nikdo nehodnotil.</p></div>' : '';
   return `<div class="cast ctenari"><h2>Hodnocení čtenářů</h2>
     ${h.weby.length ? `<div class="znamky"><p class="prumer"><b>${h.prumer} %</b><small>${h.malo ? 'zatím málo hlasů' : h.weby.length > 1 ? 'průměr' : 'celkem'}</small></p><ul>${h.weby.map((x) => `<li><a href="${e(x.u)}" target="_blank" rel="noopener noreferrer"><span>${x.nazev}</span><b>${x.text}</b><small>${hlasu(x.n)} ${x.n === 1 ? 'hlas' : x.n < 5 ? 'hlasy' : 'hlasů'}</small></a></li>`).join('')}</ul></div>` : ''}
-    ${h.shrnuti ? `<p class="anot krat" data-akce="rozbal">${e(h.shrnuti)}</p><p class="jinde">Shrnutí komentářů vytvořila umělá inteligence na Databázi knih.</p>` : ''}</div>`;
+    ${s.text ? `<p class="anot krat" data-akce="rozbal">${e(s.text)}</p><p class="jinde">${s.claude ? 'Shrnutí z komentářů čtenářů napsal Claude.' : 'Shrnutí komentářů vytvořila umělá inteligence na Databázi knih.'}</p>` : ''}
+    ${s.ceka ? '<p class="info">Shrnutí je vyžádané. Jakmile ho Claude napíše, objeví se tady.</p>' : s.jdeZadat ? `<button class="tlac" data-akce="shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>` : ''}</div>`;
 }
 // Chybějící díly série z jednoho obchodu. Díly se dají odškrtnout, řádek obchodu rozbalí odkazy na jednotlivé knihy.
 const vynechane = new Set(), otevrene = new Set();
@@ -834,6 +835,11 @@ const AKCE = {
   zpet() { toastZpet?.(); toastEl.classList.remove('je'); },
   srovnat: () => D.srovnej(),
   posun(smer, el) { const p = el.parentElement.querySelector('.pas'); p.scrollBy({ left: smer * p.clientWidth * 0.85, behavior: 'smooth' }); },
+  shrnuti: async (id, el) => {
+    if (!navigator.onLine) return toast('Bez signálu o shrnutí požádat nejde');
+    el.disabled = true;
+    try { await D.vyzadejShrnuti(id); } catch { el.disabled = false; toast('Žádost se teď nepovedla, zkus to za chvíli'); }
+  },
   khodnoceni: () => $('.ctenari')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
   rozbal: (_, el) => el.classList.toggle('krat'),
   async qr() {

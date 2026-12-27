@@ -106,6 +106,16 @@ function prijmiHodnoceni(o) {
   hodn.kdy = o.kdy;
   try { localStorage.hodnoceni = JSON.stringify(hodn); } catch { /* plné úložiště, zůstane do zavření */ }
 }
+// Shrnutí na vyžádání: id → text, prázdný text znamená, že se na něj čeká. Chodí vždy celé, jen když se něco změnilo.
+let shrnuti = { o: '', s: {} };
+try { shrnuti = JSON.parse(localStorage.shrnuti || '') || shrnuti; } catch { /* stáhne se znovu */ }
+export const shrnutiKnihy = (id) => shrnuti.s[id];
+function prijmiShrnuti(o) {
+  if (!o?.s) return;
+  shrnuti = o;
+  try { localStorage.shrnuti = JSON.stringify(o); } catch { /* plné úložiště, zůstane do zavření */ }
+}
+export async function vyzadejShrnuti(id) { prijmiShrnuti((await volej('shrnuti', { id })).shrnuti); ohlas(); }
 const hodnotim = new Set(), hodnoceniZkus = new Set();
 export const zjistujeHodnoceni = (id) => hodnotim.has(id);
 export async function zjistiHodnoceni(id) {
@@ -137,7 +147,7 @@ export async function vypniOznameni() {
 export const spojeni = {
   get url() { return localStorage.url || ''; },
   get klic() { return localStorage.klic || ''; },
-  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; },
+  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; localStorage.removeItem('shrnuti'); shrnuti = { o: '', s: {} }; },
   get je() { return !!(this.url && this.klic); },
 };
 
@@ -167,7 +177,7 @@ async function srovnejTed() {
   stav.sync = 'běží'; ohlas();
   try {
     const poslane = [...fronta].map(([id, f]) => ({ id, f: { ...f } }));
-    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy });
+    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy, shrnuti: shrnuti.o });
     const dotcene = [];
     for (const { id, f } of poslane) {
       const cekajici = fronta.get(id);
@@ -192,6 +202,7 @@ async function srovnejTed() {
     if (fronta.size) srovnejBrzy(300);
     prijmiCeny(o.ceny);
     prijmiHodnoceni(o.hodnoceni);
+    prijmiShrnuti(o.shrnuti);
     stav.katalog = o.katalog || '';
     if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
     doplnDily(poslane.filter(({ f }) => f.pridano || f.serie || f.dk).map(({ id }) => id));

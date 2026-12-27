@@ -256,6 +256,12 @@ export function hodnoceni(h) {
   return { weby, prumer: z.length ? Math.round(z.reduce((s, x) => s + x.procent, 0) / z.length) : 0, malo: weby.length > 0 && !dost.length, shrnuti: h?.s || '' };
 }
 
+// Co ukázat pod známkami: vyžádané shrnutí má přednost před tím z Databáze knih. Požádat jde, když chybí nebo je moc krátké.
+export function shrnuti(h, vyzadane) {
+  const text = vyzadane || h.shrnuti;
+  return { text, claude: !!vyzadane, ceka: vyzadane === '', jdeZadat: vyzadane === undefined && h.weby.length > 0 && text.length < 300 };
+}
+
 // ---- Hlídání automatiky ----
 const PRACE = [
   ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['pridane', 'Díly nově přidaných sérií'], ['terminy', 'Data vydání'],

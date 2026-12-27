@@ -57,6 +57,7 @@ function doPost(e) {
     else if (d.akce === 'detail') o = { kniha: detail_(d.cesta) };
     else if (d.akce === 'ceny') o = cenyHned_(d);
     else if (d.akce === 'hodnoceni') o = hodnoceniHned_(d);
+    else if (d.akce === 'shrnuti') o = { shrnuti: vyzadejShrnuti_(String(d.id || '')) };
     else if (d.akce === 'slevy') o = { slevy: slevy_() };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
@@ -106,6 +107,7 @@ function sync_(d) {
     var o = { rev: stav.rev, knihy: ven, katalog: chybaKatalogu, automatika: stavAutomatiky_(ss) };
     if (d.ceny !== undefined) o.ceny = cenyVen_(ss, d.ceny);
     if (d.hodnoceni !== undefined) o.hodnoceni = hodnoceniVen_(ss, d.hodnoceni);
+    if (d.shrnuti !== undefined) { var sh = shrnutiVen_(ss); if (sh.o !== d.shrnuti) o.shrnuti = sh; }
     return o;
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); } // napřed dopsat, ať druhý telefon nečte starý stav
 }
@@ -1386,4 +1388,33 @@ function hodnoceniHned_(d) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), id = String(d.id || '');
   projdiHodnoceni_(zive_().filter(function (z) { return z.id === id && z.f.nazev; }), ctiCeny_(ss, LIST_HODNOCENI), Infinity);
   return { hodnoceni: hodnoceniVen_(ss, d.od) };
+}
+
+// ---- Shrnutí na vyžádání ----
+// Kde ho Databáze knih nemá, požádá o něj člověk v appce. Žádost je řádek ve skrytém listu Shrnutí, text do sloupce F
+// píše mimo skript Claude (naplánovaná úloha). Pořadí sloupců proto neměnit.
+var LIST_SHRNUTI = 'Shrnutí';
+function shrnutiVen_(ss) {
+  var s = ss.getSheetByName(LIST_SHRNUTI), v = {};
+  if (s && s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 6).getValues().forEach(function (r) { if (r[0]) v[r[0]] = String(r[5] || '').trim().slice(0, 3000); });
+  return { o: otisk_(JSON.stringify(v)), s: v }; // prázdný text = ještě se čeká
+}
+function vyzadejShrnuti_(id) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), z = zive_().filter(function (x) { return x.id === id && x.f.nazev; })[0];
+  if (!z) throw new Error('Tahle kniha v knihovně není.');
+  var gr = (ctiCeny_(ss, LIST_HODNOCENI)[id] || {}).gr, zamek = LockService.getScriptLock();
+  zamek.waitLock(25000);
+  try {
+    var s = ss.getSheetByName(LIST_SHRNUTI);
+    if (!s) {
+      s = ss.insertSheet(LIST_SHRNUTI, ss.getNumSheets());
+      s.getRange('A:F').setNumberFormat('@');
+      s.getRange(1, 1, 1, 6).setValues([['id', 'kniha', 'Databáze knih', 'Goodreads', 'vyžádáno', 'shrnutí (píše Claude)']]);
+      s.hideSheet();
+    }
+    if (shrnutiVen_(ss).s[id] === undefined) {
+      s.getRange(Math.max(s.getLastRow(), 1) + 1, 1, 1, 6).setValues([[id, z.f.nazev + (z.f.autor ? ', ' + z.f.autor : ''), CESKA.test(z.f.dk || '') ? z.f.dk : '', gr ? gr.u : '', Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd HH:mm:ss'), '']]);
+    }
+    return shrnutiVen_(ss);
+  } finally { SpreadsheetApp.flush(); zamek.releaseLock(); }
 }
