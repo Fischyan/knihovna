@@ -109,3 +109,11 @@ test('ceny: v knihkupectví poradí podle ceny i s poštovným a použité nepo�
   assert.deepEqual(co(399), ['objednat', 45, 0]);
   assert.equal(J.porovnej(n, 0, ted), null); assert.equal(J.porovnej([], 300, ted), null);
 });
+
+test('hodnocení: průměr je z webů v procentech, web s pár hlasy ho nezkreslí', () => {
+  const u = 'https://x/', h = J.hodnoceni({ dk: { p: 91, n: 4160, u }, gr: { p: 4.44, n: 1849922, u }, ol: { p: 1, n: 3, u }, s: 'Text' });
+  assert.deepEqual([h.prumer, h.weby.length, h.malo, h.shrnuti], [90, 3, false, 'Text']);
+  assert.deepEqual(h.weby.map((x) => x.text), ['91 %', '4,44 z 5', '1,0 z 5']);
+  const m = J.hodnoceni({ gr: { p: 4.5, n: 4, u } }); assert.deepEqual([m.prumer, m.malo], [90, true]);
+  assert.deepEqual(J.hodnoceni(undefined), { weby: [], prumer: 0, malo: false, shrnuti: '' });
+});

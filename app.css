@@ -357,3 +357,11 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .verdikt .ano{color:var(--zelen)}.verdikt .ne{color:var(--zlata)}
 .cenovka{display:block;width:fit-content;padding:8px 0;line-height:1.5;font-size:14px;color:var(--tlum);text-decoration:none}
 .cenovka svg{display:inline-block;vertical-align:-3px;margin-left:3px}.cenovka b{color:#fff;font-size:16px;font-variant-numeric:tabular-nums}.cenovka.sl b{color:var(--zelen)}
+.znamka{display:inline-flex;align-items:center;gap:5px;color:var(--zlata);font-weight:700;min-height:32px}.znamka svg{width:15px;height:15px;fill:currentColor}
+.ctenari>.info{padding:0}.ctenari .anot{margin-top:14px}.ctenari .anot.krat{cursor:pointer}
+.znamky{display:flex;align-items:center;gap:18px;max-width:640px}
+.prumer{flex:none;text-align:center;line-height:1.2}.prumer b{display:block;font:400 42px/1 Bebas,sans-serif;color:var(--zlata)}.prumer small{color:var(--tlum);font-size:13px;display:block;max-width:80px}
+.znamky ul{list-style:none;padding:0 0 0 18px;flex:1;min-width:0;border-left:1px solid var(--cara)}
+.znamky a{display:grid;grid-template-columns:1fr auto 82px;gap:10px;align-items:center;min-height:44px;text-decoration:none;font-size:14px}
+.znamky a:hover span{text-decoration:underline}.znamky a b{font-variant-numeric:tabular-nums;white-space:nowrap}.znamky a small{color:var(--tlum);font-size:12px;text-align:right;white-space:nowrap}
+.meta{align-items:center}

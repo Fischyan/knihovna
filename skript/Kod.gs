@@ -56,6 +56,7 @@ function doPost(e) {
     else if (d.akce === 'vypis') o = vypis_(d.cesta, +d.strana);
     else if (d.akce === 'detail') o = { kniha: detail_(d.cesta) };
     else if (d.akce === 'ceny') o = cenyHned_(d);
+    else if (d.akce === 'hodnoceni') o = hodnoceniHned_(d);
     else if (d.akce === 'slevy') o = { slevy: slevy_() };
     else o = { chyba: 'Neznámý požadavek.' };
   } catch (x) { o = { chyba: String(x && x.message || x) }; }
@@ -104,6 +105,7 @@ function sync_(d) {
     for (var id in stav.knihy) if (stav.knihy[id].rev > od) ven.push({ id: id, f: stav.knihy[id].f, t: stav.knihy[id].t });
     var o = { rev: stav.rev, knihy: ven, katalog: chybaKatalogu, automatika: stavAutomatiky_(ss) };
     if (d.ceny !== undefined) o.ceny = cenyVen_(ss, d.ceny);
+    if (d.hodnoceni !== undefined) o.hodnoceni = hodnoceniVen_(ss, d.hodnoceni);
     return o;
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); } // napřed dopsat, ať druhý telefon nečte starý stav
 }
@@ -626,7 +628,8 @@ var PRACE = [ // název, po kolika hodinách, funkce. Funkce vrací počet změn
   ['stitky', 0.8, stitky_],
   ['vydani', 20, novaVydani_],
   ['pridane', 0.8, dilyPridanych_],
-  ['ceny', 0.8, function () { return ceny_(); }]
+  ['ceny', 0.8, function () { return ceny_(); }],
+  ['hodnoceni', 0.8, function () { return hodnoceni_(); }]
 ];
 var KONEC = 0; // do kdy má tahle várka skončit
 function dochaziCas_() { return Date.now() > KONEC; }
@@ -661,7 +664,7 @@ function pracuj_(sekund) {
       } catch (x) {
         z.pokusy = (z.pokusy || 0) + 1; z.chybaOd = z.chybaOd || ted;
         z.chyba = String(x && x.message || x).slice(0, 200);
-        if (ted - z.chybaOd > 72 * HODINA && p[0] !== 'ceny') dlouho.push(p[0] + ' (' + z.chyba + ')');
+        if (ted - z.chybaOd > 72 * HODINA && ['ceny', 'hodnoceni'].indexOf(p[0]) < 0) dlouho.push(p[0] + ' (' + z.chyba + ')');
       }
       vse[p[0]] = z;
       PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse));
@@ -1003,7 +1006,7 @@ function stahni_(adresy) {
   }
   return ven; // text, '' když stránka není, null při výpadku
 }
-function obchodUrl_(u) { for (var o in OBCHODY) if (String(u).indexOf(OBCHODY[o] + '/') === 0) return o; return ''; }
+function obchodUrl_(u) { var s = [OBCHODY, WEBY]; for (var i = 0; i < 2; i++) for (var o in s[i]) if (String(u).indexOf(s[i][o] + '/') === 0) return o; return ''; }
 
 // Položky ze seznamů: { nazev, cena, sklad: 2 skladem | 1 na objednání | 0 není, url, jazyk, dil }
 function polozkyDob_(t) {
@@ -1191,28 +1194,28 @@ function nabidkySerie_(knihy, a, stare) {
 }
 
 // ---- Uložení a slevy ----
-function listCeny_(ss) {
-  var s = ss.getSheetByName(LIST_CENY);
+function listCeny_(ss, nazev) {
+  var s = ss.getSheetByName(nazev);
   if (!s) {
-    s = ss.insertSheet(LIST_CENY, ss.getNumSheets());
+    s = ss.insertSheet(nazev, ss.getNumSheets());
     s.getRange('A:C').setNumberFormat('@');
-    s.getRange(1, 1, 1, 3).setValues([['id', 'kdy', 'ceny z e-shopů (needitovat, zapisuje appka)']]);
+    s.getRange(1, 1, 1, 3).setValues([['id', 'kdy', (nazev === LIST_CENY ? 'ceny z e-shopů' : 'hodnocení čtenářů') + ' (needitovat, zapisuje appka)']]);
     s.hideSheet();
   }
   return s;
 }
-function ctiCeny_(ss) {
-  var s = ss.getSheetByName(LIST_CENY), o = {};
+function ctiCeny_(ss, nazev) {
+  var s = ss.getSheetByName(nazev || LIST_CENY), o = {};
   if (s && s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 3).getValues().forEach(function (r, i) {
     try { if (r[0]) { o[r[0]] = JSON.parse(r[2]); o[r[0]].kdy = +r[1]; o[r[0]].radek = i + 2; } } catch (e) { /* poškozený řádek se načte znovu */ }
   });
   return o;
 }
-function ulozCeny_(nove) {
+function ulozCeny_(nove, nazev) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), zamek = LockService.getScriptLock();
   zamek.waitLock(25000);
   try {
-    var s = listCeny_(ss), n = s.getLastRow(), kde = {}, pridat = [], ted = Date.now();
+    var s = listCeny_(ss, nazev || LIST_CENY), n = s.getLastRow(), kde = {}, pridat = [], ted = Date.now();
     if (n > 1) s.getRange(2, 1, n - 1, 1).getValues().forEach(function (r, i) { kde[r[0]] = i + 2; });
     for (var id in nove) {
       var x = {}; for (var p in nove[id]) if (p !== 'kdy' && p !== 'radek') x[p] = nove[id][p];
@@ -1292,4 +1295,95 @@ function cenyHned_(d) {
 function slevy_() {
   var c = ctiCeny_(SpreadsheetApp.getActiveSpreadsheet());
   return zive_().filter(function (z) { return hlidat_(z) && c[z.id] && c[z.id].sl; }).map(function (z) { return { id: z.id, nazev: z.f.nazev, c: c[z.id].sl.c, z: c[z.id].sl.z, od: c[z.id].sl.od }; });
+}
+
+// ---- Hodnocení čtenářů ----
+// Databáze knih (i se shrnutím komentářů, které sama zveřejňuje), Goodreads a u známějších knih Open Library.
+// Bere se jen to, co weby robotům dovolují: Goodreads nemá číst /search ani /work, ČBDB skripty odmítá, proto tu není.
+var LIST_HODNOCENI = 'Hodnocení', WEBY = { dk: DK, gr: 'https://www.goodreads.com', ol: 'https://openlibrary.org' };
+var OL_ASPON = 10; // hodnocení od pár lidí nic neříká
+function hodnoceniDK_(t, url) {
+  var p = /class='ratValue'>\s*(\d+)/.exec(t), n = /"ratingCount":\s*"?(\d+)/.exec(t), s = /Co říkají o knize uživatelé\?<\/h2>\s*<p[^>]*>([\s\S]*?)<\/p>/.exec(t);
+  return { h: p && n && +n[1] ? { p: +p[1], n: +n[1], u: url } : null, s: s ? cisty_(s[1]).slice(0, 3000) : '' };
+}
+function hledaniGR_(q) { return WEBY.gr + '/book/auto_complete?format=json&q=' + encodeURIComponent(q); }
+function ctiGR_(t) {
+  return JSON.parse(t).map(function (x) {
+    return { nazev: String(x.title || '').replace(/\s*\([^()]*\)\s*$/, ''), autor: (x.author || {}).name || '', p: +x.avgRating || 0, n: +x.ratingsCount || 0, u: WEBY.gr + String(x.bookUrl || '').split('?')[0], dilo: String(x.workId || '') };
+  });
+}
+function autorSedi_(f, autor) { var a = kmeny_(f.autor), b = kmeny_(autor); return !a.length || a.some(function (x) { return b.indexOf(x) >= 0; }); }
+// Kniha nalezená podle názvu: musí sedět autor i název. Přibližná shoda názvu se bere, jen když je jediná.
+function vyberGR_(f, nalezene) {
+  var v = nalezene.filter(function (x) { return x.n && autorSedi_(f, x.autor); }).map(function (x) { return { x: x, s: sediNazev_(f, x) }; });
+  var presne = v.filter(function (x) { return x.s === 3; }), asi = v.filter(function (x) { return x.s === 2; });
+  if (!presne.length && asi.every(function (x) { return x.x.dilo === asi[0].x.dilo; })) presne = asi;
+  return presne.map(function (x) { return x.x; }).sort(function (a, b) { return b.n - a.n; })[0] || null;
+}
+function vyberOL_(puvodni, f, t) {
+  return (JSON.parse(t).docs || []).filter(function (x) { return x.ratings_count >= OL_ASPON && holy_(x.title) === holy_(puvodni) && autorSedi_(f, (x.author_name || []).join(' ')); })
+    .sort(function (a, b) { return b.ratings_count - a.ratings_count; })[0] || null;
+}
+// Přečte hodnocení jedné knihy. Web, který teď neodpověděl, si nechá minulé hodnocení a do pole znovu se zapíše, za kolik dní to zkusit.
+function hodnoceniKnihy_(f, stare) {
+  stare = stare || {};
+  var o = { puv: stare.puv, s: stare.s || '' }, isbn = isbn13_(f.isbn), hledani = hledaniGR_(f.nazev + ' ' + String(f.autor || '').split(',')[0]);
+  var dk = CESKA.test(f.dk || '') ? f.dk : '', prvni = isbn ? hledaniGR_(isbn) : hledani;
+  // null = výpadek webu, u Goodreads i odpověď, která není seznam knih.
+  var gr = function (t) { if (t === '') return []; if (t) try { return ctiGR_(t); } catch (e) { /* ochranná stránka místo dat */ } o.znovu = 1; return null; };
+  var r = stahni_([prvni].concat(dk ? [dk] : []));
+  if (dk && r[dk] === null) { o.dk = stare.dk; o.znovu = 1; } else if (dk) { var d = hodnoceniDK_(r[dk], dk); o.dk = d.h || undefined; o.s = d.s || o.s; }
+  var g = gr(r[prvni]), kniha = g && (isbn ? g[0] : vyberGR_(f, g)) || null;
+  if (g && isbn && (!kniha || kniha.n < 5)) { // české vydání tam není, nebo není spojené s ostatními
+    g = gr(stahni_([hledani])[hledani]);
+    var jina = g && vyberGR_(f, g);
+    if (jina && (!kniha || jina.n > kniha.n)) kniha = jina;
+  }
+  if (kniha && kniha.n) o.gr = { p: kniha.p, n: kniha.n, u: kniha.u }; else if (!g) o.gr = stare.gr;
+  // Open Library zná hlavně původní názvy. Ten je na stránce Goodreads a stačí ho přečíst jednou, u málo čtených knih se neptáme.
+  if (o.gr && o.gr.n >= 2000 && f.zanr !== 'Manga') {
+    if (o.puv === undefined) {
+      var st = stahni_([o.gr.u])[o.gr.u], m = /"originalTitle":("(?:[^"\\]|\\.)*")/.exec(st || '');
+      if (st) o.puv = m ? JSON.parse(m[1]) : cizojazycna_(f) ? f.nazev : ''; else o.znovu = o.znovu || 7;
+    }
+    if (holy_(o.puv)) {
+      var ou = WEBY.ol + '/search.json?title=' + encodeURIComponent(o.puv) + '&author=' + encodeURIComponent(kniha ? kniha.autor : f.autor || '') + '&fields=key,title,author_name,ratings_average,ratings_count&limit=5';
+      var ot = stahni_([ou])[ou], ol = null;
+      try { ol = ot && vyberOL_(o.puv, { autor: kniha ? kniha.autor : f.autor }, ot); } catch (e) { ot = null; }
+      if (ol) o.ol = { p: Math.round(ol.ratings_average * 100) / 100, n: ol.ratings_count, u: WEBY.ol + ol.key }; else if (!ot) { o.ol = stare.ol; o.znovu = o.znovu || 7; }
+    }
+  }
+  return o;
+}
+// Jak dlouho hodnocení platí: po výpadku den (kvůli samotné Open Library týden), u knih s málo hlasy týden, jinak měsíc.
+function platiHodnoceni_(h) { return (h.znovu ? h.znovu * 0.95 : Math.max((h.dk || {}).n || 0, (h.gr || {}).n || 0) < 50 ? 7 : 30) * DEN; }
+function projdiHodnoceni_(knihy, stare, konec) {
+  var nove = {}, n = 0;
+  try {
+    for (; n < knihy.length && Date.now() < konec; n++) {
+      if (obchodStav.gr && obchodStav.gr.vypadky >= 3 && obchodStav.dk && obchodStav.dk.vypadky >= 3) break;
+      nove[knihy[n].id] = hodnoceniKnihy_(knihy[n].f, stare[knihy[n].id]);
+    }
+  } finally { if (n) ulozCeny_(nove, LIST_HODNOCENI); zapisObchody_(); }
+  return n;
+}
+function hodnoceni_() {
+  var stare = ctiCeny_(SpreadsheetApp.getActiveSpreadsheet(), LIST_HODNOCENI), ted = Date.now(), kdy = function (z) { return (stare[z.id] || {}).kdy || 0; };
+  obchodStav = {};
+  var ceka = zive_().filter(function (z) { return z.f.nazev && (!stare[z.id] || ted - kdy(z) > platiHodnoceni_(stare[z.id])); }).sort(function (a, b) { return kdy(a) - kdy(b); });
+  projdiHodnoceni_(ceka, stare, Math.min(KONEC, ted + 75000));
+  if (ceka.length && Object.keys(obchodStav).length && !Object.keys(obchodStav).some(function (o) { return obchodStav[o].ok; })) throw new Error('Weby s hodnocením teď neodpovídají.');
+  return 0;
+}
+function hodnoceniVen_(ss, od) {
+  var c = ctiCeny_(ss, LIST_HODNOCENI), v = [], kdy = +od || 0;
+  for (var id in c) if (c[id].kdy > (+od || 0) && (!c[id].znovu || c[id].dk || c[id].gr || c[id].s)) { v.push([id, { dk: c[id].dk, gr: c[id].gr, ol: c[id].ol, s: c[id].s || undefined }]); kdy = Math.max(kdy, c[id].kdy); }
+  return { kdy: kdy, h: v };
+}
+// Otevřená kniha, na kterou automatika ještě nepřišla.
+function hodnoceniHned_(d) {
+  obchodStav = {}; hlidejVypadek = false;
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), id = String(d.id || '');
+  projdiHodnoceni_(zive_().filter(function (z) { return z.id === id && z.f.nazev; }), ctiCeny_(ss, LIST_HODNOCENI), Infinity);
+  return { hodnoceni: hodnoceniVen_(ss, d.od) };
 }

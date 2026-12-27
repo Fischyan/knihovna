@@ -96,6 +96,25 @@ export async function zjistiCeny(ids) {
 }
 export const cenyNove = async (kniha) => (await volej('ceny', { kniha }, 60000)).n;
 
+// ---- Hodnocení čtenářů ----
+const hodn = { kdy: 0, h: {} };
+try { Object.assign(hodn, JSON.parse(localStorage.hodnoceni || '{}')); } catch { /* stáhne se znovu */ }
+export const hodnoceniKnihy = (id) => hodn.h[id];
+function prijmiHodnoceni(o) {
+  if (!o?.h.length) return;
+  for (const [id, h] of o.h) hodn.h[id] = h;
+  hodn.kdy = o.kdy;
+  try { localStorage.hodnoceni = JSON.stringify(hodn); } catch { /* plné úložiště, zůstane do zavření */ }
+}
+const hodnotim = new Set(), hodnoceniZkus = new Set();
+export const zjistujeHodnoceni = (id) => hodnotim.has(id);
+export async function zjistiHodnoceni(id) {
+  if (hodn.h[id] || hodnoceniZkus.has(id) || fronta.has(id) || !spojeni.je || !navigator.onLine) return; // nová kniha napřed musí do tabulky
+  hodnotim.add(id); hodnoceniZkus.add(id);
+  ohlas();
+  try { prijmiHodnoceni((await volej('hodnoceni', { id, od: hodn.kdy }, 60000)).hodnoceni); } catch { /* zbude na automatiku */ } finally { hodnotim.delete(id); ohlas(); }
+}
+
 // Upozornění na slevy posílá sw.js i při zavřené appce. Na localStorage nedosáhne, adresu má proto v odděleném úložišti.
 const OZNAMENI = 'knihovna-oznameni';
 export const umiOznameni = () => 'Notification' in window && 'serviceWorker' in navigator && 'PeriodicSyncManager' in window;
@@ -118,7 +137,7 @@ export async function vypniOznameni() {
 export const spojeni = {
   get url() { return localStorage.url || ''; },
   get klic() { return localStorage.klic || ''; },
-  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; },
+  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; },
   get je() { return !!(this.url && this.klic); },
 };
 
@@ -148,7 +167,7 @@ async function srovnejTed() {
   stav.sync = 'běží'; ohlas();
   try {
     const poslane = [...fronta].map(([id, f]) => ({ id, f: { ...f } }));
-    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy });
+    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy });
     const dotcene = [];
     for (const { id, f } of poslane) {
       const cekajici = fronta.get(id);
@@ -172,6 +191,7 @@ async function srovnejTed() {
     stav.sync = 'hotovo'; stav.chyba = '';
     if (fronta.size) srovnejBrzy(300);
     prijmiCeny(o.ceny);
+    prijmiHodnoceni(o.hodnoceni);
     stav.katalog = o.katalog || '';
     if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
     doplnDily(poslane.filter(({ f }) => f.pridano || f.serie || f.dk).map(({ id }) => id));

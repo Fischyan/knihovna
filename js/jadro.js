@@ -245,10 +245,21 @@ export function porovnej(n, cena, ted) {
   return { co: rozdil >= 0 ? 'hned' : rozdil > -20 ? 'stejne' : 'objednat', rozdil: Math.abs(rozdil), x, vetsi: rozdil >= 0 && x.c < cena ? cena - x.c : 0 };
 }
 
+// ---- Hodnocení čtenářů ----
+export const WEBY = { dk: 'Databáze knih', gr: 'Goodreads', ol: 'Open Library' };
+// Databáze knih hodnotí v procentech, ostatní hvězdičkami do pěti. Průměr je z webů, ne z hlasů: Goodreads by jinak ostatní přehlasoval.
+// Web s pár hlasy se do průměru počítá, jen když lepší není.
+export function hodnoceni(h) {
+  const weby = Object.keys(WEBY).filter((w) => h?.[w]?.n > 0 && h[w].p > 0 && /^https:\/\//.test(h[w].u))
+    .map((w) => ({ w, nazev: WEBY[w], n: h[w].n, u: h[w].u, procent: w === 'dk' ? h[w].p : h[w].p * 20, text: w === 'dk' ? `${h[w].p} %` : `${h[w].p.toLocaleString('cs', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} z 5` }));
+  const dost = weby.filter((x) => x.n >= 10), z = dost.length ? dost : weby;
+  return { weby, prumer: z.length ? Math.round(z.reduce((s, x) => s + x.procent, 0) / z.length) : 0, malo: weby.length > 0 && !dost.length, shrnuti: h?.s || '' };
+}
+
 // ---- Hlídání automatiky ----
 const PRACE = [
   ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['pridane', 'Díly nově přidaných sérií'], ['terminy', 'Data vydání'],
-  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'], ['ceny', 'Ceny v e-shopech'],
+  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'], ['ceny', 'Ceny v e-shopech'], ['hodnoceni', 'Hodnocení čtenářů'],
 ];
 const DEN = 864e5;
 // Vrátí řádky do nastavení a jednu větu na úvodní stránku, když něco dlouho neběží.

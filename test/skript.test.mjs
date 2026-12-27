@@ -457,3 +457,46 @@ test('ceny: na požádání hned, kniha mimo knihovnu se nikam nezapíše', () =
   const h = JSON.stringify(s.sheets.Ceny.h), n = s.post('ceny', { kniha: { nazev: 'Řada 1', autor: 'Eva Malá', serie: 'Řada', dil: '1', format: 'Kniha' } });
   assert.equal(n.n[0].c, 350); assert.equal(JSON.stringify(s.sheets.Ceny.h), h); assert.equal(s.post('sync', { od: 0, zmeny: [] }).knihy.length, 3);
 });
+
+// ---- Hodnocení čtenářů ----
+const GR = 'https://www.goodreads.com', grKniha = (nazev, autor, p, n, id = 1, dilo = id) => ({ title: nazev, author: { name: autor }, avgRating: String(p), ratingsCount: n, bookUrl: `/book/show/${id}-x?from=1`, workId: dilo });
+function sHodnocenim(f = {}) {
+  const w = { gr: { 9788075440000: [grKniha('Koruna (Selekce, #5)', 'Kiera Cass', 3.61, 330421)] }, olHlasu: 40, vypadek: '', dotazu: [] };
+  w.fetch = (u) => {
+    w.dotazu.push(u);
+    if (w.vypadek && u.startsWith(w.vypadek)) return { ...odp('x'), getResponseCode: () => 503 };
+    if (u.includes('/prehled-knihy/')) return odp(`"ratingCount": "2156", <div class='ratValue'>78 <em>%</em></div><h2 class="x">Co říkají o knize uživatelé?</h2>\n<p class="new2">Milé &#039;finále&#039;.</p>`);
+    if (u.includes('auto_complete')) return odp(JSON.stringify(w.gr[decodeURIComponent(u.split('q=')[1])] || []));
+    if (u.startsWith(GR)) return odp('{"originalTitle":"The Crown","x":1}');
+    return odp(JSON.stringify({ docs: [{ key: '/works/OL1W', title: 'The Crown', author_name: ['Kiera Cass'], ratings_average: 4.123, ratings_count: w.olHlasu }, { key: '/works/OL2W', title: 'The Crown', author_name: ['Někdo Jiný'], ratings_average: 1, ratings_count: 999 }] }));
+  };
+  const s = spustSkript({ Katalog: [HL] }, { fetch: w.fetch }), klic = s.klic(), post = (akce, d = {}) => s.post({ akce, klic, ...d }); s.ctx.KONEC = Infinity;
+  post('sync', { od: 0, zmeny: [{ id: 'a', f: Object.fromEntries(Object.entries({ nazev: 'Koruna', autor: 'Kiera Cassová', vlast: 'Koupeno', isbn: '978-80-7544-000-0', dk: 'https://www.databazeknih.cz/prehled-knihy/x-1', ...f }).map(([p, h]) => [p, [h, 5]])) }] });
+  const den = (n) => { for (const r of s.sheets['Hodnocení'].h.slice(1)) r[1] = String(+r[1] - n * 864e5); };
+  return { ...s, w, post, den, ven: () => post('sync', { od: 0, zmeny: [], hodnoceni: 0 }).hodnoceni.h[0]?.[1] };
+}
+test('hodnocení: tři weby a shrnutí, podruhé až za měsíc, starší appka ho nedostane', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); const v = s.ven();
+  assert.deepEqual([v.dk.p, v.dk.n, v.gr.p, v.gr.u, v.ol.p, v.ol.n, v.s], [78, 2156, 3.61, `${GR}/book/show/1-x`, 4.12, 40, "Milé 'finále'."]);
+  const n = s.w.dotazu.length; s.den(20); s.ctx.hodnoceni_(); assert.equal(s.w.dotazu.length, n);
+  s.den(11); s.ctx.hodnoceni_(); assert.equal(s.w.dotazu.length, n + 3, 'původní název už zná');
+  assert.equal(s.sheets['Hodnocení'].skryty, true);
+  assert.equal(s.post('sync', { od: 0, zmeny: [] }).hodnoceni, undefined);
+  assert.ok(!s.w.dotazu.some((u) => /goodreads\.com\/(search|work|review|api)/.test(u)));
+});
+test('hodnocení: podle názvu jen se správným autorem, pár hlasů Open Library se nepočítá', () => {
+  const s = sHodnocenim(); s.w.olHlasu = 3;
+  s.w.gr = { 'Koruna Kiera Cassová': [grKniha('Koruna', 'Jan Novák', 5, 9999, 2), grKniha('Koruna (Selekce, #5)', 'Kiera Cass', 3.6, 3000, 3), grKniha('Koruna 2', 'Kiera Cass', 4, 90000, 4)] };
+  s.ctx.hodnoceni_(); const v = s.ven();
+  assert.equal(v.gr.u, `${GR}/book/show/3-x`); assert.equal(v.ol, undefined);
+});
+test('hodnocení: při výpadku zůstane poslední známé a zkusí se za den', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); s.den(31); s.w.vypadek = GR; s.ctx.hodnoceni_();
+  assert.equal(s.ven().gr.p, 3.61); assert.match(s.post('sync', { od: 0, zmeny: [] }).automatika.obchody.gr, /503/);
+  s.w.vypadek = ''; s.w.gr[9788075440000][0].avgRating = '3.7'; s.den(1); s.ctx.hodnoceni_(); assert.equal(s.ven().gr.p, 3.7);
+  s.den(31); s.w.vypadek = 'https://'; assert.throws(() => s.ctx.hodnoceni_(), /neodpovídají/); assert.equal(s.ven().dk.p, 78);
+});
+test('hodnocení: otevřená kniha ho dostane hned, bez odkazu a hlasů se nic nevymyslí', () => {
+  const s = sHodnocenim(); assert.equal(s.post('hodnoceni', { id: 'a', od: 0 }).hodnoceni.h[0][1].dk.p, 78);
+  const p = sHodnocenim({ dk: '', isbn: '', nazev: 'Neznámá' }); p.ctx.hodnoceni_(); assert.deepEqual(p.ven(), {});
+});
