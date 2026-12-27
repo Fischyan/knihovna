@@ -366,3 +366,4 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .znamky a:hover span{text-decoration:underline}.znamky a b{font-variant-numeric:tabular-nums;white-space:nowrap}.znamky a small{color:var(--tlum);font-size:12px;text-align:right;white-space:nowrap}
 .meta{align-items:center}
 .ctenari>.info,.ctenari>.tlac{margin-top:12px}
+.pribeh h2 small{font-weight:400;color:var(--tlum)}.pribeh>.info{padding:0}.pribeh .anot{margin-top:14px;white-space:pre-line}

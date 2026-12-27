@@ -107,19 +107,21 @@ function prijmiHodnoceni(o) {
   try { localStorage.hodnoceni = JSON.stringify(hodn); } catch { /* plné úložiště, zůstane do zavření */ }
 }
 // Shrnutí na vyžádání: id → [text, z kolika komentářů]. Chodí vždy celé, jen když se něco změnilo.
-let shrnuti = { o: '', s: {} };
+let shrnuti = { o: '', s: {}, d: {} };
 try { shrnuti = JSON.parse(localStorage.shrnuti || '') || shrnuti; } catch { /* stáhne se znovu */ }
 export const shrnutiKnihy = (id) => shrnuti.s[id];
+export const pribehKnihy = (id) => shrnuti.d?.[id]; // [text, adresa Wikipedie nebo prázdno = z recenzí]
 function prijmiShrnuti(o) {
   if (!o?.s) return;
   shrnuti = o;
   try { localStorage.shrnuti = JSON.stringify(o); } catch { /* plné úložiště, zůstane do zavření */ }
 }
 const shrnuju = new Set();
-export const shrnujeSe = (id) => shrnuju.has(id);
-export async function vyzadejShrnuti(id) {
-  shrnuju.add(id); ohlas();
-  try { prijmiShrnuti((await volej('shrnuti', { id }, 90000)).shrnuti); } finally { shrnuju.delete(id); ohlas(); }
+export const pisuSe = (co, id) => shrnuju.has(`${co}:${id}`);
+export async function vyzadej(co, id) { // co = shrnuti komentářů, nebo dej
+  const k = `${co}:${id}`;
+  shrnuju.add(k); ohlas();
+  try { prijmiShrnuti((await volej(co, { id }, 120000)).shrnuti); } finally { shrnuju.delete(k); ohlas(); }
 }
 const hodnotim = new Set(), hodnoceniZkus = new Set();
 export const zjistujeHodnoceni = (id) => hodnotim.has(id);
@@ -152,7 +154,7 @@ export async function vypniOznameni() {
 export const spojeni = {
   get url() { return localStorage.url || ''; },
   get klic() { return localStorage.klic || ''; },
-  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; localStorage.removeItem('shrnuti'); shrnuti = { o: '', s: {} }; },
+  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; localStorage.removeItem('shrnuti'); shrnuti = { o: '', s: {}, d: {} }; },
   get je() { return !!(this.url && this.klic); },
 };
 

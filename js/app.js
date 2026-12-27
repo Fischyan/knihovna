@@ -403,7 +403,18 @@ function ctenari(b) {
   return `<div class="cast ctenari"><h2>Hodnocení čtenářů</h2>
     ${h.weby.length ? `<div class="znamky"><p class="prumer"><b>${h.prumer} %</b><small>${h.malo ? 'zatím málo hlasů' : h.weby.length > 1 ? 'průměr' : 'celkem'}</small></p><ul>${h.weby.map((x) => `<li><a href="${e(x.u)}" target="_blank" rel="noopener noreferrer"><span>${x.nazev}</span><b>${x.text}</b><small>${hlasu(x.n)} ${x.n === 1 ? 'hlas' : x.n < 5 ? 'hlasy' : 'hlasů'}</small></a></li>`).join('')}</ul></div>` : ''}
     ${s.text ? `<p class="anot krat" data-akce="rozbal">${e(s.text)}</p><p class="jinde">${s.z ? `Shrnutí ${s.z === 1 ? 'jediného komentáře' : `${s.z} komentářů`} napsala umělá inteligence Google Gemini.` : 'Shrnutí komentářů vytvořila umělá inteligence na Databázi knih.'}</p>` : ''}
-    ${D.shrnujeSe(b.id) ? '<p class="info" role="status">Čtu komentáře čtenářů, chvilku to trvá…</p>' : s.jdeZadat ? `<button class="tlac" data-akce="shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>` : ''}</div>`;
+    ${D.pisuSe('shrnuti', b.id) ? '<p class="info" role="status">Čtu komentáře čtenářů, chvilku to trvá…</p>' : s.jdeZadat ? `<button class="tlac" data-akce="vyzadej:shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>` : ''}</div>`;
+}
+// Celý příběh prozrazuje konec, proto je schovaný, dokud si ho člověk v tomhle spuštění sám neotevře.
+const odkryte = new Set();
+function pribeh(b) {
+  const p = D.pribehKnihy(b.id), h = D.hodnoceniKnihy(b.id);
+  if (!p && !J.hodnoceni(h).weby.length) return '';
+  const hledej = encodeURIComponent(`site:supersummary.com ${h?.o || b.nazev} ${b.autor || ''}`);
+  return `<div class="cast pribeh"><h2>Celý příběh <small>prozradí i konec</small></h2>
+    ${D.pisuSe('dej', b.id) ? '<p class="info" role="status">Skládám příběh, může to trvat i minutu…</p>' : !p ? `<button class="tlac" data-akce="vyzadej:dej:${e(b.id)}">Převyprávět celý příběh</button>` : `<button class="tlac" data-akce="pribeh:${e(b.id)}" aria-expanded="${odkryte.has(b.id)}">${odkryte.has(b.id) ? 'Schovat příběh' : 'Ukázat celý příběh'}</button>`}
+    ${p && odkryte.has(b.id) ? `<p class="anot">${e(p[0])}</p><p class="jinde">${/^https:\/\/\w+\.wikipedia\.org\//.test(p[1]) ? `Podle <a href="${e(p[1])}" target="_blank" rel="noopener noreferrer">Wikipedie</a> převyprávěl Google Gemini.` : 'Poskládal Google Gemini z recenzí čtenářů, něco může chybět nebo nesedět.'}</p>` : ''}
+    <p class="jinde"><a href="https://www.google.com/search?q=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na SuperSummary</a></p></div>`;
 }
 // Chybějící díly série z jednoho obchodu. Díly se dají odškrtnout, řádek obchodu rozbalí odkazy na jednotlivé knihy.
 const vynechane = new Set(), otevrene = new Set();
@@ -474,6 +485,7 @@ function strKniha(id) {
     ${ctenari(b)}
     ${poznamka('Moje poznámka', b[LIDE[p].pozn], `${id}:${LIDE[p].pozn}`)}
     ${b.anot ? `<div class="cast"><p class="anot krat" data-akce="rozbal">${e(b.anot)}</p></div>` : ''}
+    ${pribeh(b)}
     ${b.pozn ? `<div class="cast"><h2>Poznámka</h2><p class="anot">${e(b.pozn)}</p></div>` : ''}
     ${s && s.dily.length > 1 ? `<div class="cast" style="padding-bottom:6px"><h2>Díly</h2></div>${dily(s, id)}` : ''}
     <div class="cast akce">${b.dk ? `<a href="${e(b.dk)}" target="_blank" rel="noopener">${I.ven}Databáze knih</a>` : ''}
@@ -835,10 +847,11 @@ const AKCE = {
   zpet() { toastZpet?.(); toastEl.classList.remove('je'); },
   srovnat: () => D.srovnej(),
   posun(smer, el) { const p = el.parentElement.querySelector('.pas'); p.scrollBy({ left: smer * p.clientWidth * 0.85, behavior: 'smooth' }); },
-  shrnuti: async (id) => {
-    if (!navigator.onLine) return toast('Bez signálu o shrnutí požádat nejde');
-    try { await D.vyzadejShrnuti(id); } catch (x) { toast(x.name === 'TimeoutError' ? 'Trvá to moc dlouho, zkus to za chvíli' : x.name === 'TypeError' ? 'Teď se to nepovedlo, zkus to za chvíli' : x.message); }
+  vyzadej: async (co, id) => {
+    if (!navigator.onLine) return toast('Bez signálu to nejde, zkus to po připojení');
+    try { await D.vyzadej(co, id); if (co === 'dej') { odkryte.add(id); kresliVse(); } } catch (x) { toast(x.name === 'TimeoutError' ? 'Trvá to moc dlouho, zkus to za chvíli' : x.name === 'TypeError' ? 'Teď se to nepovedlo, zkus to za chvíli' : x.message); }
   },
+  pribeh: (id) => { if (!odkryte.delete(id)) odkryte.add(id); kresliVse(); },
   khodnoceni: () => $('.ctenari')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
   rozbal: (_, el) => el.classList.toggle('krat'),
   async qr() {

@@ -528,3 +528,25 @@ test('shrnutí na vyžádání: přečte komentáře, shrne je Gemini, uloží a
   assert.ok(!JSON.stringify(s.post('sync', { od: 0, zmeny: [], shrnuti: '' })).includes('tajny'));
   s.sheets['Shrnutí'].h.pop(); komentar = ''; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /nic nenapsali/);
 });
+test('celý příběh: z Wikipedie, jinak z recenzí, bez podkladů nic, ukládá se jednou', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); s.vlast.gemini = 'tajny'; const drive = s.w.fetch, dotazy = [];
+  let clanek = 'The Crown is a novel by Kiera Cass.\n\n== Plot ==\nEadlyn vybírá. ' + 'x'.repeat(800) + '\n=== Part two ===\nKonec knihy.\n== Reception ==\nChvála.', odpoved = 'Příběh. '.repeat(60) + '\n\nKonec.', recenzi = 5;
+  s.ctx.UrlFetchApp.fetch = (u, o) => {
+    if (u.includes('/models?')) return odp(JSON.stringify({ models: [{ name: 'models/gemini-9-flash-lite', supportedGenerationMethods: ['generateContent'] }] }));
+    if (u.includes('generativelanguage')) { dotazy.push(JSON.parse(o.payload).contents[0].parts[0].text); return odp(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: odpoved }] } }] })); }
+    if (u.includes('en.wikipedia.org') && u.includes('list=search')) return odp(JSON.stringify({ query: { search: [{ title: 'The Crown (TV series)' }, { title: 'The Crown (novel)' }] } }));
+    if (u.includes('en.wikipedia.org')) { assert.match(u, /titles=The%20Crown%20\(novel\)/); return odp(JSON.stringify({ query: { pages: { 7: { extract: clanek } } } })); }
+    if (u.includes('cs.wikipedia.org')) return odp(JSON.stringify({ query: { search: [] } }));
+    if (u.includes('/knihy/x-1')) return odp(Array.from({ length: recenzi }, (_, i) => `<p class="new2 comment-text">Recenze číslo ${i} o ději knihy</p>`).join('') || 'nic');
+    return drive(u);
+  };
+  s.ctx.UrlFetchApp.fetchAll = (p) => p.map((x) => s.ctx.UrlFetchApp.fetch(x.url));
+  const v = s.post('dej', { id: 'a' }).shrnuti; assert.equal(v.d.a[1], 'https://en.wikipedia.org/wiki/The_Crown_(novel)'); assert.match(v.d.a[0], /\n\nKonec\.$/);
+  assert.match(dotazy[0], /Eadlyn[\s\S]*Konec knihy/); assert.ok(!dotazy[0].includes('Chvála'));
+  s.post('dej', { id: 'a' }); assert.equal(dotazy.length, 1); assert.equal(s.sheets['Příběhy'].skryty, true);
+  s.sheets['Příběhy'].h.pop(); clanek = clanek.replace('Kiera Cass', 'Jan Jiný');
+  assert.equal(s.post('dej', { id: 'a' }).shrnuti.d.a[1], ''); assert.match(dotazy[1], /Recenze 5: Recenze číslo 4/);
+  s.sheets['Příběhy'].h.pop(); odpoved = 'NEVIM.'; assert.match(s.post('dej', { id: 'a' }).chyba, /poskládat nejde/);
+  recenzi = 1; assert.match(s.post('dej', { id: 'a' }).chyba, /spolehlivého/); assert.equal(s.sheets['Příběhy'].h.length, 1);
+  assert.ok(!s.w.dotazu.some((u) => u.includes('supersummary')));
+});

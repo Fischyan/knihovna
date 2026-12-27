@@ -45,6 +45,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
     UrlFetchApp: { fetch, fetchAll: (p) => p.map((x) => fetch(x.url)) },
     Utilities: {
+      sleep() {},
       getUuid: () => crypto.randomUUID(), parseDate: (d) => new Date(`${d.split('.').reverse().join('-')}T00:00:00Z`), formatDate: (d, p, f) => d.toISOString().replace('T', ' ').slice(0, /ss/.test(f) ? 19 : 10),
       base64Encode: (b) => Buffer.from(b).toString('base64'), base64Decode: (s) => Buffer.from(s, 'base64'), newBlob: (b) => b, gzip: (b) => ({ getBytes: () => zlib.gzipSync(b) }),
       ungzip: (b) => ({ getDataAsString: () => zlib.gunzipSync(b).toString('utf8') }),
