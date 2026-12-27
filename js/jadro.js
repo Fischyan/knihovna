@@ -257,6 +257,12 @@ export function hodnoceni(h) {
 }
 
 // Co ukázat pod známkami: vyžádané shrnutí má přednost před tím z Databáze knih. Požádat jde, když chybí nebo je moc krátké.
+// Vyžádané texty píše naplánovaná úloha Clauda denně v 7:47, 9:47 až 23:47, hotové bývají asi za deset minut.
+export function kdyBudeText(ted = new Date()) {
+  const min = ted.getHours() * 60 + ted.getMinutes();
+  for (let h = 7; h <= 23; h += 2) if (h * 60 + 47 > min) return `asi v ${h}:57`;
+  return 'asi zítra v 7:57';
+}
 export function shrnuti(h, vyzadane) {
   const text = vyzadane?.[0] || h.shrnuti;
   return { text, z: vyzadane?.[1] || 0, jdeZadat: !vyzadane && h.weby.length > 0 && text.length < 300 };

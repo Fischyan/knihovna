@@ -110,7 +110,8 @@ function prijmiHodnoceni(o) {
 let shrnuti = { o: '', s: {}, d: {} };
 try { shrnuti = JSON.parse(localStorage.shrnuti || '') || shrnuti; } catch { /* stáhne se znovu */ }
 export const shrnutiKnihy = (id) => shrnuti.s[id];
-export const pribehKnihy = (id) => shrnuti.d?.[id]; // [text, adresa Wikipedie nebo prázdno = z recenzí]
+export const cekaText = (co, id) => !!shrnuti.f?.[`${co}:${id}`]; // zařazeno, Claude ho teprve napíše
+export const pribehKnihy = (id) => shrnuti.d?.[id]; // [text, adresa Wikipedie nebo prázdno = z recenzí], prázdný text = nešlo poskládat
 function prijmiShrnuti(o) {
   if (!o?.s) return;
   shrnuti = o;

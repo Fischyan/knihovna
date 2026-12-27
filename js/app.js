@@ -402,18 +402,18 @@ function ctenari(b) {
   if (!h.weby.length && !s.text) return hleda ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zjišťuju, co na ni říkají čtenáři…</p></div>' : D.hodnoceniKnihy(b.id) ? '<div class="cast ctenari"><h2>Hodnocení čtenářů</h2><p class="info">Zatím ji nikdo nehodnotil.</p></div>' : '';
   return `<div class="cast ctenari"><h2>Hodnocení čtenářů</h2>
     ${h.weby.length ? `<div class="znamky"><p class="prumer"><b>${h.prumer} %</b><small>${h.malo ? 'zatím málo hlasů' : h.weby.length > 1 ? 'průměr' : 'celkem'}</small></p><ul>${h.weby.map((x) => `<li><a href="${e(x.u)}" target="_blank" rel="noopener noreferrer"><span>${x.nazev}</span><b>${x.text}</b><small>${hlasu(x.n)} ${x.n === 1 ? 'hlas' : x.n < 5 ? 'hlasy' : 'hlasů'}</small></a></li>`).join('')}</ul></div>` : ''}
-    ${s.text ? `<p class="anot krat" data-akce="rozbal">${e(s.text)}</p><p class="jinde">${s.z ? `Shrnutí ${s.z === 1 ? 'jediného komentáře' : `${s.z} komentářů`} napsala umělá inteligence Google Gemini.` : 'Shrnutí komentářů vytvořila umělá inteligence na Databázi knih.'}</p>` : ''}
-    ${D.pisuSe('shrnuti', b.id) ? '<p class="info" role="status">Čtu komentáře čtenářů, chvilku to trvá…</p>' : s.jdeZadat ? `<button class="tlac" data-akce="vyzadej:shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>` : ''}</div>`;
+    ${s.text ? `<p class="anot krat" data-akce="rozbal">${e(s.text)}</p><p class="jinde">${s.z ? `Shrnutí ${s.z === 1 ? 'jediného komentáře' : `${s.z} komentářů`} napsala umělá inteligence Claude.` : 'Shrnutí komentářů vytvořila umělá inteligence na Databázi knih.'}</p>` : ''}
+    ${D.pisuSe('shrnuti', b.id) ? '<p class="info" role="status">Sbírám komentáře čtenářů…</p>' : D.cekaText('shrnuti', b.id) ? ceka() : s.jdeZadat ? `<button class="tlac" data-akce="vyzadej:shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>${zaJak()}` : ''}</div>`;
 }
 // Celý příběh prozrazuje konec, proto je schovaný, dokud si ho člověk v tomhle spuštění sám neotevře.
-const odkryte = new Set();
+const odkryte = new Set(), ceka = () => `<p class="info" role="status">Vyžádáno. Claude text napíše a objeví se tady ${J.kdyBudeText()}.</p>`, zaJak = () => `<p class="jinde">Napíše ho Claude jen na tvoje klepnutí, bude tu ${J.kdyBudeText()}.</p>`;
 function pribeh(b) {
   const p = D.pribehKnihy(b.id), h = D.hodnoceniKnihy(b.id);
   if (!p && !J.hodnoceni(h).weby.length) return '';
   const hledej = encodeURIComponent(`site:supersummary.com ${h?.o || b.nazev} ${b.autor || ''}`);
   return `<div class="cast pribeh"><h2>Celý příběh <small>prozradí i konec</small></h2>
-    ${D.pisuSe('dej', b.id) ? '<p class="info" role="status">Skládám příběh, může to trvat i minutu…</p>' : !p ? `<button class="tlac" data-akce="vyzadej:dej:${e(b.id)}">Převyprávět celý příběh</button>` : `<button class="tlac" data-akce="pribeh:${e(b.id)}" aria-expanded="${odkryte.has(b.id)}">${odkryte.has(b.id) ? 'Schovat příběh' : 'Ukázat celý příběh'}</button>`}
-    ${p && odkryte.has(b.id) ? `<p class="anot">${e(p[0])}</p><p class="jinde">${/^https:\/\/\w+\.wikipedia\.org\//.test(p[1]) ? `Podle <a href="${e(p[1])}" target="_blank" rel="noopener noreferrer">Wikipedie</a> převyprávěl Google Gemini.` : 'Poskládal Google Gemini z recenzí čtenářů, něco může chybět nebo nesedět.'}</p>` : ''}
+    ${D.pisuSe('dej', b.id) ? '<p class="info" role="status">Sbírám podklady, může to trvat i minutu…</p>' : D.cekaText('dej', b.id) ? ceka() : p && !p[0] ? '<p class="info">Z toho, co se o knize dá najít, příběh poskládat nejde.</p>' : !p ? `<button class="tlac" data-akce="vyzadej:dej:${e(b.id)}">Převyprávět celý příběh</button>${zaJak()}` : `<button class="tlac" data-akce="pribeh:${e(b.id)}" aria-expanded="${odkryte.has(b.id)}">${odkryte.has(b.id) ? 'Schovat příběh' : 'Ukázat celý příběh'}</button>`}
+    ${p?.[0] && odkryte.has(b.id) ? `<p class="anot">${e(p[0])}</p><p class="jinde">${/^https:\/\/\w+\.wikipedia\.org\//.test(p[1]) ? `Podle <a href="${e(p[1])}" target="_blank" rel="noopener noreferrer">Wikipedie</a> převyprávěl Claude.` : 'Poskládal Claude z recenzí čtenářů, něco může chybět nebo nesedět.'}</p>` : ''}
     <p class="jinde"><a href="https://www.google.com/search?q=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na SuperSummary</a></p></div>`;
 }
 // Chybějící díly série z jednoho obchodu. Díly se dají odškrtnout, řádek obchodu rozbalí odkazy na jednotlivé knihy.
@@ -474,6 +474,7 @@ function strKniha(id) {
   const meta = `<div class="meta">${s ? `<a href="#/rada/${encodeURIComponent(s.klic)}">${e(b.serie)}${b.dil ? `, ${e(b.dil)}. díl` : ''}</a>` : ''}${format(b)}${J.kc(b.cena) ? `<span>${J.kc(b.cena)} Kč</span>` : ''}${znamka(b)}</div>`;
   return `<div class="desky">${zahlavi(b, b.nazev, meta)}
     <div class="cast tagy" aria-label="Žánr a štítky">${tagy(b, true)}</div>
+    ${b.anot ? `<div class="cast"><h2>O čem to je</h2><p class="anot krat" data-akce="rozbal">${e(b.anot)}</p></div>` : ''}
     <div class="cast"><h2>Moje čtení</h2>
       <div class="cipy">${STAVY.map((v) => cip(v, b[LIDE[p].stav] === v, `stav:${e(id)}:${LIDE[p].stav}:${v}`, barva(v))).join('')}</div>
       ${poleData(b)}</div>
@@ -484,7 +485,6 @@ function strKniha(id) {
     ${kdeKoupit(b)}
     ${ctenari(b)}
     ${poznamka('Moje poznámka', b[LIDE[p].pozn], `${id}:${LIDE[p].pozn}`)}
-    ${b.anot ? `<div class="cast"><p class="anot krat" data-akce="rozbal">${e(b.anot)}</p></div>` : ''}
     ${pribeh(b)}
     ${b.pozn ? `<div class="cast"><h2>Poznámka</h2><p class="anot">${e(b.pozn)}</p></div>` : ''}
     ${s && s.dily.length > 1 ? `<div class="cast" style="padding-bottom:6px"><h2>Díly</h2></div>${dily(s, id)}` : ''}
@@ -767,7 +767,7 @@ function kresliVse(zachovej = true) {
 let otevrel = '';
 const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || !['domu', 'prehled'].includes(zaklad));
 addEventListener('scroll', lista, { passive: true });
-list.addEventListener('scroll', () => { const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
+list.addEventListener('scroll', () => { list.classList.toggle('dolu', list.scrollTop > 40); const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
 addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; delete document.body.dataset.panel; hloubka++; const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
 let minulaStr = '';
 const zavri = () => (hloubka > 0 ? history.back() : location.replace(`#/${zaklad || 'domu'}`));
@@ -849,7 +849,7 @@ const AKCE = {
   posun(smer, el) { const p = el.parentElement.querySelector('.pas'); p.scrollBy({ left: smer * p.clientWidth * 0.85, behavior: 'smooth' }); },
   vyzadej: async (co, id) => {
     if (!navigator.onLine) return toast('Bez signálu to nejde, zkus to po připojení');
-    try { await D.vyzadej(co, id); if (co === 'dej') { odkryte.add(id); kresliVse(); } } catch (x) { toast(x.name === 'TimeoutError' ? 'Trvá to moc dlouho, zkus to za chvíli' : x.name === 'TypeError' ? 'Teď se to nepovedlo, zkus to za chvíli' : x.message); }
+    try { await D.vyzadej(co, id); } catch (x) { toast(x.name === 'TimeoutError' ? 'Trvá to moc dlouho, zkus to za chvíli' : x.name === 'TypeError' ? 'Teď se to nepovedlo, zkus to za chvíli' : x.message); }
   },
   pribeh: (id) => { if (!odkryte.delete(id)) odkryte.add(id); kresliVse(); },
   khodnoceni: () => $('.ctenari')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),

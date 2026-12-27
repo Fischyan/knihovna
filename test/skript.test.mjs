@@ -500,53 +500,44 @@ test('hodnocení: otevřená kniha ho dostane hned, bez odkazu a hlasů se nic n
   const s = sHodnocenim(); assert.equal(s.post('hodnoceni', { id: 'a', od: 0 }).hodnoceni.h[0][1].dk.p, 78);
   const p = sHodnocenim({ dk: '', isbn: '', nazev: 'Neznámá' }); p.ctx.hodnoceni_(); assert.deepEqual(p.ven(), {});
 });
-test('shrnutí na vyžádání: přečte komentáře, shrne je Gemini, uloží a znovu se neptá', () => {
-  const s = sHodnocenim(); s.ctx.hodnoceni_(); const drive = s.w.fetch, volani = [], sync = (o) => s.post('sync', { od: 0, zmeny: [], shrnuti: o }).shrnuti;
-  let stav = { 'gemini-9-flash-lite': 200 }, komentar = '<p class="odtopm new2 comment-text" id="text_1">\n Skvělé tempo, slabší konec. </p>';
-  const model = (n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] });
-  s.ctx.UrlFetchApp.fetch = (u, o) => {
-    if (u.includes('generativelanguage')) {
-      assert.equal(o.headers['x-goog-api-key'], 'tajny'); assert.ok(!u.includes('tajny'));
-      if (u.includes('/models?')) return odp(JSON.stringify({ models: ['gemini-3.5-flash-lite', 'gemini-9-flash-lite', 'gemini-9-flash', 'gemini-9-flash-image', 'gemini-9-pro'].map(model) }));
-      const n = /models\/([^:]+):/.exec(u)[1]; volani.push([n, JSON.parse(o.payload)]);
-      return { ...odp(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'úvaha', thought: true }, { text: '**Čtenáři** chválí\ntempo.' }] } }] })), getResponseCode: () => stav[n] ?? 429 };
-    }
+test('shrnutí na vyžádání: zařadí se jen po klepnutí, Claude ho dopíše a podklady zmizí', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); const drive = s.w.fetch, sync = (o) => s.post('sync', { od: 0, zmeny: [], shrnuti: o }).shrnuti;
+  let komentar = '<p class="odtopm new2 comment-text" id="text_1">\n Skvělé tempo, slabší konec. </p>';
+  s.ctx.UrlFetchApp.fetch = (u) => {
     if (u.includes('/knihy/x-1')) return odp(komentar || 'nic');
     if (u.includes('/book/show/')) return odp(komentar && '"__typename":"Review","id":"x","text":"Great \\u003cb\\u003epacing\\u003c/b\\u003e and characters","x":1');
     return drive(u);
   };
   s.ctx.UrlFetchApp.fetchAll = (p) => p.map((x) => s.ctx.UrlFetchApp.fetch(x.url));
-  assert.match(s.post('shrnuti', { id: 'a' }).chyba, /Chybí klíč/); s.vlast.gemini = 'tajny';
+  s.ctx.naPozadi?.(); assert.equal(s.sheets['Vyžádané texty'], undefined, 'samo se nic nevyžádá');
   assert.ok(s.post('shrnuti', { id: 'neni' }).chyba);
-  stav = {}; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /limit/); assert.deepEqual(volani.map((x) => x[0]), ['gemini-9-flash-lite', 'gemini-3.5-flash-lite', 'gemini-9-flash']);
-  assert.equal(s.sheets['Shrnutí'], undefined);
-  stav = { 'gemini-3.5-flash-lite': 200 }; const v = s.post('shrnuti', { id: 'a' }).shrnuti; assert.deepEqual(v.s.a, ['Čtenáři chválí tempo.', 2]);
-  const text = volani.at(-1)[1].contents[0].parts[0].text; assert.match(text, /slabší konec/); assert.match(text, /Great pacing and/);
-  const n = volani.length; s.post('shrnuti', { id: 'a' }); assert.equal(volani.length, n);
-  assert.equal(s.sheets['Shrnutí'].skryty, true); assert.equal(s.sheets['Shrnutí'].h.length, 2);
-  assert.deepEqual(sync('').s, v.s); assert.equal(sync(v.o), undefined); assert.equal(s.post('sync', { od: 0, zmeny: [] }).shrnuti, undefined);
-  assert.ok(!JSON.stringify(s.post('sync', { od: 0, zmeny: [], shrnuti: '' })).includes('tajny'));
-  s.sheets['Shrnutí'].h.pop(); komentar = ''; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /nic nenapsali/);
+  const v = s.post('shrnuti', { id: 'a' }).shrnuti; assert.deepEqual([v.s, v.d, v.f], [{}, {}, { 'shrnuti:a': 1 }]);
+  s.post('shrnuti', { id: 'a' }); const l = s.sheets['Vyžádané texty']; assert.equal(l.h.length, 2); assert.equal(l.skryty, true);
+  assert.deepEqual([l.h[1][0], l.h[1][1], l.h[1][4], l.h[1][6]], ['shrnuti', 'a', '2', '']); assert.match(l.h[1][5], /slabší konec[\s\S]*Great pacing and/);
+  assert.equal(sync(v.o), undefined); l.h[1][6] = '**Čtenáři** chválí\ntempo.';
+  const w = sync(v.o); assert.deepEqual([w.s.a, w.f], [['Čtenáři chválí tempo.', 2], {}]); assert.equal(l.h[1][5], ''); assert.equal(sync(w.o), undefined);
+  assert.deepEqual(s.post('shrnuti', { id: 'a' }).shrnuti.s.a, w.s.a); assert.equal(l.h.length, 2);
+  assert.equal(s.post('sync', { od: 0, zmeny: [] }).shrnuti, undefined);
+  l.h.pop(); komentar = ''; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /nic nenapsali/);
 });
-test('celý příběh: z Wikipedie, jinak z recenzí, bez podkladů nic, ukládá se jednou', () => {
-  const s = sHodnocenim(); s.ctx.hodnoceni_(); s.vlast.gemini = 'tajny'; const drive = s.w.fetch, dotazy = [];
-  let clanek = 'The Crown is a novel by Kiera Cass.\n\n== Plot ==\nEadlyn vybírá. ' + 'x'.repeat(800) + '\n=== Part two ===\nKonec knihy.\n== Reception ==\nChvála.', odpoved = 'Příběh. '.repeat(60) + '\n\nKonec.', recenzi = 5;
-  s.ctx.UrlFetchApp.fetch = (u, o) => {
-    if (u.includes('/models?')) return odp(JSON.stringify({ models: [{ name: 'models/gemini-9-flash-lite', supportedGenerationMethods: ['generateContent'] }] }));
-    if (u.includes('generativelanguage')) { dotazy.push(JSON.parse(o.payload).contents[0].parts[0].text); return odp(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: odpoved }] } }] })); }
+test('celý příběh: podklady z Wikipedie, jinak z recenzí, bez podkladů nic', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); const drive = s.w.fetch, sync = () => s.post('sync', { od: 0, zmeny: [], shrnuti: '' }).shrnuti;
+  let clanek = 'The Crown is a novel by Kiera Cass.\n\n== Plot ==\nEadlyn vybírá. ' + 'x'.repeat(800) + '\n=== Part two ===\nKonec knihy.\n== Reception ==\nChvála.', recenzi = 5;
+  s.ctx.UrlFetchApp.fetch = (u) => {
     if (u.includes('en.wikipedia.org') && u.includes('list=search')) return odp(JSON.stringify({ query: { search: [{ title: 'The Crown (TV series)' }, { title: 'The Crown (novel)' }] } }));
     if (u.includes('en.wikipedia.org')) { assert.match(u, /titles=The%20Crown%20\(novel\)/); return odp(JSON.stringify({ query: { pages: { 7: { extract: clanek } } } })); }
     if (u.includes('cs.wikipedia.org')) return odp(JSON.stringify({ query: { search: [] } }));
-    if (u.includes('/knihy/x-1')) return odp(Array.from({ length: recenzi }, (_, i) => `<p class="new2 comment-text">Recenze číslo ${i} o ději knihy</p>`).join('') || 'nic');
+    if (u.includes('/knihy/x-1')) return odp(Array.from({ length: recenzi }, (_, i) => `<p class="new2 comment-text">Recenze číslo ${i} o ději knihy ${'y'.repeat(recenzi > 5 ? 4000 : 0)}</p>`).join('') || 'nic');
     return drive(u);
   };
   s.ctx.UrlFetchApp.fetchAll = (p) => p.map((x) => s.ctx.UrlFetchApp.fetch(x.url));
-  const v = s.post('dej', { id: 'a' }).shrnuti; assert.equal(v.d.a[1], 'https://en.wikipedia.org/wiki/The_Crown_(novel)'); assert.match(v.d.a[0], /\n\nKonec\.$/);
-  assert.match(dotazy[0], /Eadlyn[\s\S]*Konec knihy/); assert.ok(!dotazy[0].includes('Chvála'));
-  s.post('dej', { id: 'a' }); assert.equal(dotazy.length, 1); assert.equal(s.sheets['Příběhy'].skryty, true);
-  s.sheets['Příběhy'].h.pop(); clanek = clanek.replace('Kiera Cass', 'Jan Jiný');
-  assert.equal(s.post('dej', { id: 'a' }).shrnuti.d.a[1], ''); assert.match(dotazy[1], /Recenze 5: Recenze číslo 4/);
-  s.sheets['Příběhy'].h.pop(); odpoved = 'NEVIM.'; assert.match(s.post('dej', { id: 'a' }).chyba, /poskládat nejde/);
-  recenzi = 1; assert.match(s.post('dej', { id: 'a' }).chyba, /spolehlivého/); assert.equal(s.sheets['Příběhy'].h.length, 1);
+  assert.deepEqual(s.post('dej', { id: 'a' }).shrnuti.f, { 'dej:a': 1 }); const l = s.sheets['Vyžádané texty'];
+  assert.match(l.h[1][5], /Eadlyn[\s\S]*Konec knihy/); assert.ok(!l.h[1][5].includes('Chvála'));
+  l.h[1][6] = 'Příběh.\nKonec.'; assert.deepEqual(sync().d.a, ['Příběh.\n\nKonec.', 'https://en.wikipedia.org/wiki/The_Crown_(novel)']);
+  l.h.pop(); clanek = clanek.replace('Kiera Cass', 'Jan Jiný');
+  s.post('dej', { id: 'a' }); assert.equal(l.h[1][4], ''); assert.match(l.h[1][5], /Recenze 5: Recenze číslo 4/);
+  l.h[1][6] = 'NEVIM.'; assert.deepEqual(sync().d.a, ['', '']);
+  l.h.pop(); recenzi = 30; s.post('dej', { id: 'a' }); assert.equal(l.h[1][5].length, 45000);
+  l.h.pop(); recenzi = 1; assert.match(s.post('dej', { id: 'a' }).chyba, /spolehlivého/); assert.equal(l.h.length, 1);
   assert.ok(!s.w.dotazu.some((u) => u.includes('supersummary')));
 });
