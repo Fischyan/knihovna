@@ -388,10 +388,15 @@ export function shrnuti(h, vyzadane) {
   return { text, z: vyzadane?.[1] || 0, jdeZadat: !vyzadane && h.weby.length > 0 && text.length < 300 };
 }
 
+// ---- Další řady k sérii ----
+// U každé řady pozná, jestli ji už v knihovně máte, ať se jmenuje jakkoli. rady = serie(knihy)
+export const odbocky = (seznam, rady) => seznam.map((o) => ({ ...o, mame: [o.nase, klicSerie(o.nazev)].find((k) => k && rady.has(k)) || '' }));
+export const letaRady = (o) => { const a = o.od.slice(0, 4), b = o.po.slice(0, 4); return a && b && a !== b ? `${a} až ${b}` : a; };
+
 // ---- Hlídání automatiky ----
 const PRACE = [
   ['srovnani', 'Srovnání s Katalogem'], ['zaloha', 'Záloha k obnovení'], ['serie', 'Nové díly sérií'], ['pridane', 'Díly nově přidaných sérií'], ['terminy', 'Data vydání'],
-  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'], ['ceny', 'Ceny v e-shopech'], ['hodnoceni', 'Hodnocení čtenářů'],
+  ['obalky', 'České obálky'], ['vydani', 'Novější vydání'], ['stitky', 'Žánry a štítky'], ['ceny', 'Ceny v e-shopech'], ['hodnoceni', 'Hodnocení čtenářů'], ['anglicke', 'Nové anglické díly a další řady'],
 ];
 const DEN = 864e5;
 // Vrátí řádky do nastavení a jednu větu na úvodní stránku, když něco dlouho neběží.

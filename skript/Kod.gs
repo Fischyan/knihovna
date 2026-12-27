@@ -50,6 +50,7 @@ function doPost(e) {
     else if (d.akce === 'obalky') o = { data: obalky_(d.url || []) };
     else if (d.akce === 'dohledej') o = zastup_();
     else if (d.akce === 'dily') o = dilyKnih_([].concat(d.id || []).map(String));
+    else if (d.akce === 'odbocka') o = doplnOdbocku_(String(d.serie || ''), String(d.rada || ''));
     else if (d.akce === 'obnov') o = obnov_(String(d.kdy || ''), !d.opravdu);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
@@ -110,6 +111,7 @@ function sync_(d) {
     if (d.ceny !== undefined) o.ceny = cenyVen_(ss, d.ceny);
     if (d.hodnoceni !== undefined) o.hodnoceni = hodnoceniVen_(ss, d.hodnoceni);
     if (d.shrnuti !== undefined) { var sh = shrnutiVen_(ss); if (sh.o !== d.shrnuti) o.shrnuti = sh; }
+    if (d.odbocky !== undefined) o.odbocky = odbockyVen_(ss, d.odbocky);
     return o;
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); } // napřed dopsat, ať druhý telefon nečte starý stav
 }
@@ -640,6 +642,7 @@ var PRACE = [ // název, po kolika hodinách, funkce. Funkce vrací počet změn
   ['stitky', 0.8, stitky_],
   ['vydani', 20, novaVydani_],
   ['pridane', 0.8, dilyPridanych_],
+  ['anglicke', 0.8, anglickeDily_],
   ['ceny', 0.8, function () { return ceny_(); }],
   ['hodnoceni', 0.8, function () { return hodnoceni_(); }]
 ];
@@ -676,7 +679,7 @@ function pracuj_(sekund) {
       } catch (x) {
         z.pokusy = (z.pokusy || 0) + 1; z.chybaOd = z.chybaOd || ted;
         z.chyba = String(x && x.message || x).slice(0, 200);
-        if (ted - z.chybaOd > 72 * HODINA && ['ceny', 'hodnoceni'].indexOf(p[0]) < 0) dlouho.push(p[0] + ' (' + z.chyba + ')');
+        if (ted - z.chybaOd > 72 * HODINA && ['ceny', 'hodnoceni', 'anglicke'].indexOf(p[0]) < 0) dlouho.push(p[0] + ' (' + z.chyba + ')');
       }
       vse[p[0]] = z;
       PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse));
@@ -921,6 +924,229 @@ function pocesti_(z, d, dnes, ted) {
   if (k.obalka) f.obalka = k.obalka; // jinak zůstane anglická a českou hlídá denní hledání obálek
   if (k.datum > dnes) f.vyjde = k.datum; else if (k.datum) f.vlast = 'Koupit';
   return { id: z.id, f: f };
+}
+
+// ---- Série sbírané anglicky a jejich odbočky ----
+// Mangy a light novely, které česky nevycházejí, Databáze knih nezná. Jejich díly, ISBN a data vydání vede anglická Wikipedie
+// v tabulkách, jedna tabulka = jedna řada. Která je naše, se pozná podle ISBN, ne podle názvu. Nové díly naší řady se zařadí samy,
+// ostatní řady (odbočky, povídky, mangy podle románu) appka jen ukáže a doplní, až si o ně člověk řekne.
+// List Odbočky: název série → { q: dotaz, s: stránky, h: kdy se hledaly, z: jak se příběhu říká, t: { díl: datum }, r: [{ n: řada, m: manga, p: kdy se našla, k: naše série, d: [[díl, název, ISBN, datum]] }] }
+var LIST_ODBOCKY = 'Odbočky';
+function anglickeSerie_(vse) { // holý název série → knihy, jen série bez jediné knihy z Databáze knih
+  var serie = {};
+  vse.forEach(function (z) { var k = holy_(z.f.serie); if (k && !z.f.smazano) (serie[k] = serie[k] || []).push(z); });
+  Object.keys(serie).forEach(function (k) {
+    if (serie[k].some(function (z) { return CESKA.test(z.f.dk || ''); }) || !serie[k].some(function (z) { return anglickeIsbn_(z.f.isbn); })) delete serie[k];
+  });
+  return serie;
+}
+function anglickeIsbn_(i) { i = isbn13_(i); return i && !/^97880/.test(i) ? i : ''; }
+// Wikipedie snese od sdílených adres Googlu jen pár dotazů, proto dvě série za hodinu a každá jednou za tři dny.
+function anglickeDily_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), vse = ctiKnihy_(), serie = anglickeSerie_(vse), znam = ctiCeny_(ss, LIST_ODBOCKY), n = 0;
+  obchodStav = {};
+  var ted = Object.keys(serie).filter(function (k) { return !znam[k] || Date.now() - znam[k].kdy > 3 * DEN; })
+    .sort(function (a, b) { return (znam[a] ? znam[a].kdy : 0) - (znam[b] ? znam[b].kdy : 0); }).slice(0, 2);
+  for (var i = 0; i < ted.length && !dochaziCas_(); i++) {
+    var o = ctiOdbocky_(ted[i], serie[ted[i]], vse, znam), nove = {};
+    n += ulozZmeny_(o.zmeny);
+    nove[ted[i]] = o.zaznam;
+    ulozCeny_(nove, LIST_ODBOCKY);
+  }
+  return n;
+}
+function ctiOdbocky_(klic, mame, vse, znam) {
+  var stary = znam[klic] || {}, prvni = mame.slice().sort(function (a, b) { return cislo_(a.f.dil) - cislo_(b.f.dil); })[0].f, dotazy = [];
+  // Doplněná odbočka se hledá stejně jako série, ze které vzešla, vlastní stránku většinou nemá.
+  var rodic = Object.keys(znam).filter(function (k) { return k !== klic && znam[k].z && (znam[k].r || []).some(function (r) { return holy_(r.n) === klic; }); })[0];
+  [stary.q, rodic && znam[rodic].q, prvni.nazev.replace(/\s+\d+\b.*$/, ''), prvni.serie].forEach(function (q) {
+    q = String(q || '').replace(/\([^)]*\)/g, ' ').replace(/["&?!–—]/g, ' ').replace(/\s-|-\s/g, ' ').replace(/\s+/g, ' ').trim();
+    if (q && dotazy.indexOf(q) < 0) dotazy.push(q);
+  });
+  // Jednou nalezené stránky se čtou přímo, znovu se hledá jednou za měsíc, jestli nepřibyly další.
+  var zdroj = stary.s ? stary : (rodic && znam[rodic].s && znam[rodic]) || {}, hledano = zdroj.h || 0;
+  if (zdroj.s && zdroj.s.length && Date.now() - hledano < 30 * DEN) dotazy.unshift(null);
+  var doma = {}, rady = [], hlavni = null, q = '';
+  vse.forEach(function (z) { var i = anglickeIsbn_(z.f.isbn); if (i && !z.f.smazano && z.f.serie) doma[i] = z.f; });
+  for (var i = 0; i < dotazy.length && i < 4 && !hlavni; i++) {
+    var stranky = dotazy[i] === null ? wikiStranky_('', zdroj.s) : wikiStranky_(dotazy[i]);
+    rady = []; stranky.forEach(function (s) { rady = rady.concat(radyZWiki_(s)); });
+    rady.forEach(function (r) {
+      r.shod = 0; r.cisel = 0;
+      r.d.forEach(function (d) { var f = doma[d[2]]; if (!f) return; r.k = holy_(f.serie); if (r.k === klic) { r.shod++; if (cislo_(f.dil) === +d[0]) r.cisel++; } });
+      if (r.shod && (!hlavni || r.shod > hlavni.shod)) hlavni = r;
+    });
+    if (hlavni) { q = dotazy[i] || zdroj.q; if (dotazy[i]) hledano = Date.now(); }
+  }
+  var ted = Date.now();
+  // Když Wikipedie stránku přejmenuje nebo rozbije, zůstane, co se našlo dřív.
+  if (!hlavni) return { zmeny: [], zaznam: { s: stary.s || [], h: stary.h || 0, q: stary.q || '', z: stary.z || '', t: stary.t || {}, r: stary.r || [] } };
+  var x = hlavni.pribeh, z = stary.z || (rodic && znam[rodic].z) || (hlavni.n ? x : mame[0].f.serie.replace(/\s*\([^)]*\)/g, '').trim()), drive = {}, jmena = {}, dalsi = [], zname = [hlavni.stranka];
+  (stary.r || []).forEach(function (r) { drive[r.d[0][2] || r.n] = r.p; });
+  jmena[klic] = true;
+  rady.forEach(function (r) {
+    if (r === hlavni || r.k === klic || !(r.stranka === hlavni.stranka || patriK_(r, x))) return;
+    if (zname.indexOf(r.stranka) < 0) zname.push(r.stranka);
+    var n = nazevRady_(r, x, z), k = holy_(n);
+    if (jmena[k]) { n += r.m ? ' (manga)' : ' (román)'; k = holy_(n); }
+    if (jmena[k]) return;
+    jmena[k] = true;
+    dalsi.push({ n: n, m: r.m ? 1 : 0, p: drive[r.d[0][2] || n] || ted, k: r.k || '', d: r.d });
+  });
+  var t = {}, zmeny = [];
+  if (hlavni.cisel * 2 > hlavni.shod) zmeny = noveAnglicke_(klic, mame, vse, hlavni.d, stary.t || {}, t); // jinak máte díly číslované jinak než Wikipedie
+  return { zmeny: zmeny, zaznam: { s: zname, h: hledano, q: q, z: z, t: t, r: dalsi } };
+}
+function noveAnglicke_(klic, mame, vse, dily, minule, t) {
+  var cisla = {}, isbny = {}, zmeny = [], nove = [], ted = Date.now();
+  vse.forEach(function (z) { // i vyřazené, ty se nemají vracet
+    if (holy_(z.f.serie) === klic && cislo_(z.f.dil)) cisla[cislo_(z.f.dil)] = z;
+    if (anglickeIsbn_(z.f.isbn)) isbny[anglickeIsbn_(z.f.isbn)] = true;
+  });
+  dily.forEach(function (d) {
+    var c = +d[0], z = cisla[c];
+    if (!c || c !== Math.floor(c)) return;
+    if (!z) { if (!isbny[d[2]]) { cisla[c] = { f: { smazano: true } }; nove.push(d); } return; }
+    if (z.f.smazano || z.f.vlast !== 'Čeká na vydání') return;
+    if (d[3]) t[c] = d[3];
+    var f = {};
+    // Datum, které někdo v appce opravil ručně, se přepíše, až když ho Wikipedie opravdu změní.
+    if (d[3] && d[3] !== z.f.vyjde && (!z.f.vyjde || (minule[c] && minule[c] !== d[3]))) f.vyjde = d[3];
+    if (d[2] && !z.f.isbn) f.isbn = d[2];
+    if (Object.keys(f).length) zmeny.push({ id: z.id, f: f });
+  });
+  if (nove.length > 25) return zmeny;
+  var vzor = mame[0].f, nazev = vzor.nazev.replace(/\s+\d+\b.*$/, ''), sCislem = mame.every(function (z) { return new RegExp('\\s' + String(z.f.dil).replace('.', '\\.') + '\\b').test(z.f.nazev); });
+  nove.forEach(function (d) {
+    if (d[3]) t[+d[0]] = d[3];
+    var f = anglickyDil_(d, sCislem ? nazev : vzor.serie, vzor, mame);
+    f.auto = ted;
+    zmeny.push({ id: idDilu_(klic, d), f: f });
+  });
+  return zmeny;
+}
+function idDilu_(klic, d) { return d[2] ? 'e' + d[2] : 'w' + otisk_(klic + '|' + d[0]); }
+function anglickyDil_(d, nazev, vzor, mame) {
+  var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'), ceka = !d[3] || d[3] > dnes;
+  var stavPro = function (p) { return mame.every(function (z) { return z.f[p] === 'Nebudu'; }) ? 'Nebudu' : 'TBR'; };
+  var f = { nazev: nazev + ' ' + d[0] + (d[1] ? ': ' + d[1] : ''), autor: vzor.autor, serie: vzor.serie, dil: d[0], zanr: vzor.zanr, format: 'Kniha', isbn: d[2],
+    vlast: ceka ? 'Čeká na vydání' : 'Koupit', kStav: stavPro('kStav'), yStav: stavPro('yStav'), pridano: Date.now() };
+  if (ceka && d[3]) f.vyjde = d[3];
+  var o = dochaziCas_() ? '' : anglickaObalka_(d[2]); // zbytek obálek doplní denní hledání
+  if (o) f.obalka = f.enObalka = o;
+  return f;
+}
+// Odbočka na vyžádání z appky: zapíše celou řadu jako další sérii, vydané na Koupit, ohlášené na Čeká na vydání.
+function doplnOdbocku_(klic, nazev) {
+  var znam = ctiCeny_(SpreadsheetApp.getActiveSpreadsheet(), LIST_ODBOCKY)[klic], r = znam && (znam.r || []).filter(function (x) { return x.n === nazev; })[0];
+  var vse = ctiKnihy_(), mame = vse.filter(function (z) { return !z.f.smazano && holy_(z.f.serie) === klic; });
+  if (!r || !mame.length) throw new Error('Tuhle řadu už appka nezná. Zkus to po dalším srovnání.');
+  KONEC = Date.now() + 60000;
+  var isbny = {}, vzor = { autor: mame[0].f.autor, serie: nazev, zanr: r.m ? 'Manga' : mame[0].f.zanr === 'Manga' ? 'Ostatní' : mame[0].f.zanr };
+  vse.forEach(function (z) { if (!z.f.smazano && anglickeIsbn_(z.f.isbn)) isbny[anglickeIsbn_(z.f.isbn)] = true; });
+  var zmeny = r.d.filter(function (d) { return !isbny[d[2]]; }).map(function (d) {
+    var f = anglickyDil_(d, nazev, vzor, mame);
+    f.smazano = false; // co jste kdysi vyřadili, si teď výslovně žádáte zpátky
+    return { id: idDilu_(holy_(nazev), d), f: f };
+  });
+  ulozZmeny_(zmeny);
+  return { nove: zmeny.map(function (z) { return z.id; }) };
+}
+function odbockyVen_(ss, otisk) { // název série → [[řada, kolik dílů, první a poslední datum, manga, kdy se našla, naše série]]
+  var znam = ctiCeny_(ss, LIST_ODBOCKY), s = {};
+  Object.keys(znam).sort().forEach(function (k) {
+    var r = (znam[k].r || []).map(function (x) { var d = x.d.map(function (y) { return y[3]; }).filter(Boolean).sort(); return [x.n, x.d.length, d[0] || '', d[d.length - 1] || '', x.m, x.p, x.k]; });
+    if (r.length) s[k] = r;
+  });
+  var o = otisk_(JSON.stringify(s));
+  return o === otisk ? undefined : { o: o, s: s };
+}
+
+// Jeden dotaz vrátí rovnou i texty stránek. Hledají se jen stránky, které mají tabulku s anglickým vydáním.
+function wikiStranky_(q, zname) { // zname = názvy stránek z minula, ty se přečtou bez hledání
+  var t = wiki_(WEBY.wen + '/w/api.php?format=json&action=query&prop=revisions&rvprop=content&rvslots=main&' + (zname ? 'redirects=1&titles=' + encodeURIComponent(zname.join('|'))
+    : 'generator=search&gsrlimit=8&gsrsearch=' + encodeURIComponent('insource:"LicensedISBN" ' + q))), p;
+  if (t === null) throw new Error('Wikipedie teď neodpovídá.');
+  try { p = JSON.parse(t); } catch (e) { throw new Error('Wikipedie odpověděla nečitelně.'); }
+  if (p.error) throw new Error('Wikipedie teď nestíhá (' + p.error.code + ').'); // chodí i s kódem 200
+  p = (p.query || {}).pages || {};
+  if (zname) for (var id in p) p[id].index = zname.indexOf(p[id].title);
+  return Object.keys(p).map(function (k) { return p[k]; }).filter(function (s) { return s.revisions; }).sort(function (a, b) { return a.index - b.index; })
+    .map(function (s) { var r = s.revisions[0]; return { nazev: s.title, text: (r.slots ? r.slots.main['*'] : r['*']) || '' }; });
+}
+function cistyWiki_(s) {
+  s = String(s || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<ref[^>]*\/>/g, '').replace(/<ref[\s\S]*?(<\/ref>|$)/g, '').replace(/<[^>]+>/g, ' ');
+  for (var i = 0, pred; i < 5 && pred !== s; i++) { pred = s; s = s.replace(/\{\{(?:nihongo\d?|nihongo foot|lang|transliteration|translit)\s*\|([^{}]*)\}\}/gi, function (x, v) { return v.split('|')[0]; }).replace(/\{\{[^{}]*\}\}/g, ' '); }
+  return s.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,}/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+var MESICE = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function datumWiki_(s) { // „March 9, 2027“, „9 March 2027“, „2027-03-09“, bez dne poslední den měsíce
+  var m;
+  s = cistyWiki_(String(s || '').replace(/\{\{(?:start date|date)\|(\d{4})\|(\d+)\|(\d+)[^}]*\}\}/gi, '$1-$2-$3'));
+  var d2 = function (n) { return ('0' + n).slice(-2); };
+  if ((m = /(\d{4})-(\d\d?)-(\d\d?)/.exec(s))) return m[1] + '-' + d2(m[2]) + '-' + d2(m[3]);
+  if ((m = /([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/.exec(s)) && MESICE[m[1].toLowerCase()]) return m[3] + '-' + d2(MESICE[m[1].toLowerCase()]) + '-' + d2(m[2]);
+  if ((m = /(\d{1,2})\s+([A-Z][a-z]{2})[a-z]*\.?\s+(\d{4})/.exec(s)) && MESICE[m[2].toLowerCase()]) return m[3] + '-' + d2(MESICE[m[2].toLowerCase()]) + '-' + d2(m[1]);
+  if ((m = /([A-Z][a-z]{2})[a-z]*\.?\s+(\d{4})/.exec(s)) && MESICE[m[1].toLowerCase()]) return m[2] + '-' + d2(MESICE[m[1].toLowerCase()]) + '-' + d2(new Date(+m[2], MESICE[m[1].toLowerCase()], 0).getDate());
+  return '';
+}
+function polozkySablony_(t) { // „| Název = hodnota“ na nejvyšší úrovni šablony
+  var v = {}, hloubka = 0, od = -1, casti = [];
+  for (var i = 0; i < t.length; i++) {
+    var dva = t.substr(i, 2);
+    if (dva === '{{' || dva === '[[') { hloubka++; i++; } else if (dva === '}}' || dva === ']]') { hloubka--; i++; } else if (t[i] === '|' && !hloubka) { if (od >= 0) casti.push(t.slice(od, i)); od = i + 1; }
+  }
+  if (od >= 0) casti.push(t.slice(od));
+  casti.forEach(function (c) { var j = c.indexOf('='); if (j > 0) v[c.slice(0, j).trim()] = c.slice(j + 1).trim(); });
+  return v;
+}
+function konecSablony_(t, i) {
+  for (var h = 0; i < t.length; i++) { var d = t.substr(i, 2); if (d === '{{') { h++; i++; } else if (d === '}}') { i++; if (!--h) return i + 1; } }
+  return t.length;
+}
+var OBECNY_NADPIS = /^(the )?(main )?(volumes?|volume list|list of volumes|light novels?( volumes)?|novels?|manga|chapters?|media|publication|releases?|main (series|story|arcs?)|series|side stor(y|ies)|spin offs?)$/;
+// Řady z jedné stránky. Díly pod stejným nadpisem patří k sobě.
+function radyZWiki_(s) {
+  var t = s.text.replace(/<!--[\s\S]*?-->/g, ''), re = /^(={2,6})\s*(.+?)\s*\1\s*$|\{\{\s*Graphic novel list(?=\s*[|\n])/gim, m, nadpisy = [], rady = [], r = null;
+  var pribeh = s.nazev.replace(/^List of /, '').replace(/\s+(manga |light novel )?(chapters|volumes|light novels|novels|manga)(\s*\(.*\))?$/i, '').replace(/ \((manga|novel|light novel|novel series|series)\)$/i, '');
+  var uvod = cistyWiki_(t.slice(Math.max(0, konecSablonNaZacatku_(t))).split(/^==/m)[0]);
+  while ((m = re.exec(t))) {
+    if (m[1]) { nadpisy = nadpisy.filter(function (n) { return n[0] < m[1].length; }); nadpisy.push([m[1].length, cistyWiki_(m[2]).replace(/\s*\([^)]*-hen\)$/, '')]); r = null; continue; }
+    var konec = konecSablony_(t, m.index), f = polozkySablony_(t.slice(m.index + 2, konec - 2));
+    re.lastIndex = konec;
+    if (!r) {
+      var obecny = true, cesta = nadpisy.map(function (n) { return n[1]; }), n = cesta[cesta.length - 1] || '';
+      if (n && !OBECNY_NADPIS.test(holy_(n)) && holy_(n) !== holy_(pribeh)) obecny = false;
+      var kde = holy_(cesta.join(' ')), typ = /manga|chapters/.test(kde) ? 1 : /novel/.test(kde) ? 0 : / (chapters|manga)\b/i.test(s.nazev) || (/ volumes$/.test(s.nazev) && !/light novel/i.test(uvod)) ? 1 : 0;
+      r = { stranka: s.nazev, pribeh: pribeh, uvod: uvod, n: obecny ? '' : n, m: typ, d: [] };
+      rady.push(r);
+    }
+    var isbn = (/(?:97[89][\d\s-]{10,14}|\b\d[\d\s-]{8,11}[\dXx])/.exec(cistyWiki_(String(f.LicensedISBN || '').replace(/\{\{ISBNT?\|([^|}]*)[^}]*\}\}/gi, '$1'))) || [''])[0];
+    isbn = anglickeIsbn_(isbn) || '';
+    var datum = datumWiki_(f.LicensedRelDate), cislo = /\d+(\.\d+)?/.exec(cistyWiki_(f.VolumeNumber)), jmeno = cistyWiki_(f.LicensedTitle).replace(/^["“]|["”]$/g, '');
+    if (!isbn && !datum) continue; // anglicky zatím ani neohlášeno
+    r.d.push([cislo ? String(+cislo[0]) : r.d.length ? String(+r.d[r.d.length - 1][0] + 1) : '1', /[a-z]/i.test(jmeno) ? jmeno.slice(0, 120) : '', isbn, datum]);
+  }
+  // Dva japonské díly v jedné anglické knize mají stejné ISBN, je to jeden díl a číslují se podle anglického vydání.
+  rady.forEach(function (x) {
+    var bylo = {}, d = x.d.filter(function (y) { if (y[2] && bylo[y[2]]) return false; bylo[y[2]] = true; return true; });
+    if (d.length < x.d.length) x.d = d.map(function (y, i) { return [String(i + 1), y[1], y[2], y[3]]; });
+  });
+  return rady.filter(function (x) { return x.d.length; });
+}
+function konecSablonNaZacatku_(t) { var i = 0, m; while ((m = /^\s*\{\{/.exec(t.slice(i)))) i = konecSablony_(t, i + m[0].length - 2); return i; }
+// Jiná stránka patří ke stejnému příběhu, když ho má v názvu, nebo se k němu v úvodu hlásí jako odbočka.
+function patriK_(r, pribeh) {
+  var p = holy_(pribeh), u = holy_(r.uvod);
+  return (' ' + holy_(r.stranka) + ' ').indexOf(' ' + p + ' ') >= 0 || (u.indexOf(p) >= 0 && /side story|spin off|spinoff|prequel|sequel|adaptation of/.test(u));
+}
+function nazevRady_(r, pribeh, z) {
+  var bez = function (n) { // „List of … On the Side: Sword Oratoria“ bez dlouhého názvu příběhu
+    var i = n.toLowerCase().indexOf(pribeh.toLowerCase());
+    return (i < 0 ? n : n.slice(0, i) + n.slice(i + pribeh.length)).replace(/^[\s:?!,–-]+|[\s:,–-]+$/g, '').replace(/^On the Side:\s*/i, '');
+  };
+  var cast = [bez(r.pribeh), bez(r.n)].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(': ');
+  return cast ? z + ': ' + cast : z;
 }
 
 // ---- Zálohy, ze kterých jde obnovit ----
@@ -1317,7 +1543,7 @@ function listCeny_(ss, nazev) {
   if (!s) {
     s = ss.insertSheet(nazev, ss.getNumSheets());
     s.getRange('A:C').setNumberFormat('@');
-    s.getRange(1, 1, 1, 3).setValues([['id', 'kdy', (nazev === LIST_CENY ? 'ceny z e-shopů' : 'hodnocení čtenářů') + ' (needitovat, zapisuje appka)']]);
+    s.getRange(1, 1, 1, 3).setValues([['id', 'kdy', (nazev === LIST_CENY ? 'ceny z e-shopů' : nazev === LIST_ODBOCKY ? 'další řady sérií' : 'hodnocení čtenářů') + ' (needitovat, zapisuje appka)']]);
     s.hideSheet();
   }
   return s;

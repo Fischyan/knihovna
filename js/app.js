@@ -172,6 +172,8 @@ function domu() {
   h += `<a class="souhrn" href="#/prehled"><span><b>${c.doma}</b> doma</span><span class="b-precteno"><b>${c.stav.Přečteno}</b> přečteno</span><span class="b-rozecteno"><b>${c.stav.Rozečteno}</b> čtu</span><span class="b-tbr"><b>${c.stav.TBR}</b> TBR</span>${I.vpravo}</a>`;
   const pozor = J.hlidac(D.stav.automatika, D.spojeni.je && navigator.onLine && D.stav.sync === 'chyba' ? +localStorage.srovnano : 0).varovani;
   if (pozor) h += `<a class="pozor" href="#/nastaveni">${I.info}<span>${e(pozor)}</span>${I.vpravo}</a>`;
+  const nove2 = noveOdbocky(rady);
+  if (nove2.length) h += `<section class="odbocky-nove"><h2>K vašim sériím existují další řady</h2><p>Nic se samo nepřidalo. Klepnutím na sérii je uvidíš a můžeš si je nechat doplnit.</p><div class="cipy">${nove2.map(([s, n]) => `<a class="cip" href="#/rada/${encodeURIComponent(s.klic)}/dalsi">${e(s.nazev)} (${n})</a>`).join('')}<button class="cip" data-akce="odbocky-videno">Skrýt</button></div></section>`;
   const kody = odlozene();
   if (kody.length) h += `<section class="rada"><header><h2>Kódy k dohledání</h2></header><div class="cipy" style="padding:0 var(--okraj)">${kody.map((i) => cip(i, false, `dohledat:${i}`)).join('')}</div></section>`;
   h += rada('Hlídané knihy ve slevě', veSleve().filter(hlida).map((b) => ({ b })), '#/koupit');
@@ -187,6 +189,8 @@ function domu() {
   h += rada('Máš přečteno', sloz(k.filter((b) => b[p.stav] === 'Přečteno'), rady), '#/hledat?stav=Přečteno');
   return ram('domu', h, tip ? 'domu' : '');
 }
+// Série s řadami, které v knihovně nejsou a na tomhle zařízení je ještě nikdo neskryl.
+const noveOdbocky = (rady) => D.serieSOdbockami().map((k) => [rady.get(k), J.odbocky(D.odbockySerie(k), rady).filter((o) => !o.mame && o.kdy > (+localStorage.odbockyVideno || 0)).length]).filter(([s, n]) => s && n);
 // Každý den jiné pořadí, během dne stálé.
 function promichej(pole) {
   const den = Math.floor(Date.now() / 864e5);
@@ -552,6 +556,7 @@ function strKniha(id) {
     ${pribeh(b)}
     ${b.pozn ? `<div class="cast"><h2>Poznámka</h2><p class="anot">${e(b.pozn)}</p></div>` : ''}
     ${s && s.dily.length > 1 ? `<div class="cast" style="padding-bottom:6px"><h2>Díly</h2></div>${dily(s, id)}` : ''}
+    ${s && sOdbockami(s).length ? `<div class="cast"><a class="tlac" href="#/rada/${encodeURIComponent(s.klic)}/dalsi">${I.rady}Další řady k tomuhle příběhu (${sOdbockami(s).length})</a></div>` : ''}
     <div class="cast akce">${b.dk ? `<a href="${e(b.dk)}" target="_blank" rel="noopener">${I.ven}Databáze knih</a>` : ''}
       <button data-akce="upravit:${e(id)}">${I.tuzka}Upravit údaje</button><button data-akce="obalka:${e(id)}">${I.foto}Vyfotit obálku</button>
       ${b.isbn ? `<span class="info" style="padding:0">ISBN ${e(b.isbn)}</span>` : `<a href="#/sken?k=${e(id)}">${I.sken}Přidat čárový kód</a>`}
@@ -568,8 +573,17 @@ function strRada(klic) {
   const c = s.dily.filter((b) => b[LIDE[ja()].stav] === 'Přečteno').length, d = dalsiDil(s);
   const chybi = s.dily.filter((b) => b.vlast === 'Koupit').length;
   return `<div class="desky">${zahlavi(s.dily[0], s.nazev, `<div class="meta"><span>${dilu(s.dily.length)}</span><span>máš přečteno ${c}</span>${chybi ? `<span>chybí ${chybi}</span>` : ''}${s.dily.some(neprovereno) ? `<span>prověřit ${s.dily.filter(neprovereno).length}</span>` : ''}</div>`)}
-    ${d || P.navod(s.klic) ? `<div class="cast cipy">${d ? `<a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil && !varianta(s) ? d.dil + '. díl' : d.nazev)}</a>` : ''}${P.navod(s.klic) ? `<button class="tlac" data-akce="jakcist">${I.info}Jak sérii číst</button>` : ''}</div>` : ''}${koupitSerii(s)}${hromadne(s)}${poznamkaSerie(s)}${jakCist(s)}${dily(s, '', true, true)}
+    ${d || P.navod(s.klic) || sOdbockami(s).length ? `<div class="cast cipy">${d ? `<a class="tlac bila" href="#/kniha/${e(d.id)}">${I.kniha}Další na řadě: ${e(d.dil && !varianta(s) ? d.dil + '. díl' : d.nazev)}</a>` : ''}${P.navod(s.klic) ? `<button class="tlac" data-akce="jakcist">${I.info}Jak sérii číst</button>` : ''}${sOdbockami(s).length ? `<button class="tlac" data-akce="dalsirady">${I.rady}Další řady (${sOdbockami(s).length})</button>` : ''}</div>` : ''}${koupitSerii(s)}${hromadne(s)}${poznamkaSerie(s)}${jakCist(s)}${dily(s, '', true, true)}${dalsiRady(s)}
     <div class="cast"><button class="tlac" data-akce="venku:${e(s.nazev.trim())}">${I.lupa}Najít další díly na internetu</button></div></div>`;
+}
+
+// Odbočky, povídky a mangy ke stejnému příběhu. Samy se nepřidávají, jen na klepnutí.
+const sOdbockami = (s) => J.odbocky(D.odbockySerie(s.klic), J.serie(D.seznam()));
+function dalsiRady(s) {
+  const o = sOdbockami(s);
+  return o.length ? `<div class="cast dalsirady"><h2>Další řady k tomuhle příběhu</h2><p class="info">Vyšly anglicky. Nedoplněné si necháš přidat tlačítkem, vydané díly budou na Koupit.</p>${o.map((x) => `<div class="odbocka"><div><h3>${e(x.nazev)}</h3><small>${[x.manga ? 'manga' : 'román', dilu(x.dilu), J.letaRady(x)].filter(Boolean).join(', ')}</small></div>${x.mame
+    ? `<a class="tlac" href="#/rada/${encodeURIComponent(x.mame)}">${I.fajfka}V knihovně</a>`
+    : D.doplnujeOdbocku(s.klic, x.nazev) ? '<span class="info">Doplňuju…</span>' : `<button class="tlac" data-akce="odbocka:${encodeURIComponent(s.klic)}:${encodeURIComponent(x.nazev)}" aria-label="Doplnit řadu ${e(x.nazev)}">Doplnit</button>`}</div>`).join('')}</div>` : '';
 }
 
 // ---- Formulář ----
@@ -1156,11 +1170,12 @@ function kresliVse(zachovej = true) {
   if (hlavni === 'sken') {
     if (!sken) { sken = { rezim: 'kamera', prirad: q.get('k') }; kresliSken(); }
   } else if (sken) { sken = null; posledniVolba = null; S.zastav(); $('.sken-ob')?.remove(); }
-  const co = hlavni === 'kniha' ? () => strKniha(zb.join('/')) : hlavni === 'rada' ? () => strRada(zb.join('/')) : hlavni === 'najit' ? () => strNajit(zb.join('/')) : hlavni === 'police' ? () => strPolice(zb[0]) : null;
+  const co = hlavni === 'kniha' ? () => strKniha(zb.join('/')) : hlavni === 'rada' ? () => strRada(zb[0]) : hlavni === 'najit' ? () => strNajit(zb.join('/')) : hlavni === 'police' ? () => strPolice(zb[0]) : null;
   if (co && zachovej && !list.hidden && (document.activeElement?.dataset?.pole || document.activeElement?.id === 'oprava' || document.activeElement?.dataset?.regal || (document.activeElement?.id === 'hq' && document.activeElement.value !== dotaz))) { /* rozepsané pole se nesmí přepsat */ } else if (co) {
     const y = zachovej && !list.hidden ? list.scrollTop : hlavni === 'najit' ? posuny[c] || 0 : 0;
     list.innerHTML = co(); list.hidden = false; list.scrollTop = y;
     if (zachovej) $('.desky').style.animation = 'none';
+    else if (hlavni === 'rada' && zb[1] === 'dalsi') $('.dalsirady', list)?.scrollIntoView();
   } else if (hlavni === 'form') {
     if (!formular) { formular = { id: zb[0] || '', b: zb[0] ? D.kniha(zb[0]) : { zanr: 'Romantasy', format: 'Kniha', vlast: 'Koupeno', kStav: 'TBR', yStav: 'TBR' } }; }
     if (!$('form[data-form^=kniha]', list)) { list.innerHTML = strForm(formular.b || {}, formular.id); list.hidden = false; list.scrollTop = 0; }
@@ -1208,6 +1223,17 @@ const AKCE = {
   },
   cteni(klic, i) { volbyCteni[`${ja()}:${klic}`] = i; localStorage.cteni = JSON.stringify(volbyCteni); kresliVse(); },
   jakcist: () => $('.jakcist', list)?.scrollIntoView({ behavior: 'smooth' }),
+  dalsirady: () => $('.dalsirady', list)?.scrollIntoView({ behavior: 'smooth' }),
+  'odbocky-videno'() { localStorage.odbockyVideno = Date.now(); kresliVse(); },
+  async odbocka(klic, nazev) {
+    klic = decodeURIComponent(klic); nazev = decodeURIComponent(nazev);
+    if (!navigator.onLine) return toast('Na doplnění je potřeba internet');
+    try {
+      const nove = await D.doplnOdbocku(klic, nazev);
+      toast(nove.length ? `${nazev}: přidáno ${dilu(nove.length)}` : 'Všechny díly už v knihovně máte', nove.length ? async () => { for (const b of nove) await D.uprav(b.id, { smazano: true }); } : null);
+    } catch (x) { toast(x.message); }
+    return undefined;
+  },
   'cela-serie': celaSerie,
   podseznam(k) { if (!rozbalene.delete(k)) rozbalene.add(k); kresliVse(); },
   pohled(v) { localStorage.pohled = v; kresliVse(); },
