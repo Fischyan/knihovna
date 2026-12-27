@@ -408,7 +408,7 @@ function ctenari(b) {
     ${D.pisuSe('shrnuti', b.id) ? '<p class="info" role="status">Sbírám komentáře čtenářů…</p>' : D.cekaText('shrnuti', b.id) ? ceka() : s.jdeZadat ? `<button class="tlac" data-akce="vyzadej:shrnuti:${e(b.id)}">${s.text ? 'Vyžádat podrobnější shrnutí' : 'Zjistit, co říkají čtenáři'}</button>${zaJak()}` : ''}</div>`;
 }
 // Celý příběh prozrazuje konec, proto je schovaný, dokud si ho člověk v tomhle spuštění sám neotevře.
-const odkryte = new Set(), ceka = () => `<p class="info" role="status">Vyžádáno. Claude text napíše a objeví se tady ${J.kdyBudeText()}.</p>`, zaJak = () => `<p class="jinde">Napíše ho Claude jen na tvoje klepnutí, bude tu ${J.kdyBudeText()}.</p>`;
+const odkryte = new Set(), ceka = () => `<p class="info" role="status">Zapamatováno. Claude text napíše, až si o něj řekneš v chatu.</p>`, zaJak = () => `<p class="jinde">Klepnutím se kniha jen zapamatuje. Text napíše Claude, až si o něj řekneš v chatu.</p>`;
 function pribeh(b) {
   const p = D.pribehKnihy(b.id), h = D.hodnoceniKnihy(b.id);
   if (!p && !J.hodnoceni(h).weby.length) return '';

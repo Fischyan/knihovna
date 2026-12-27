@@ -125,9 +125,3 @@ test('shrnutí: vyžádané má přednost, požádat jde jen když chybí nebo j
   assert.deepEqual(J.shrnuti(h('krátké'), ['Nové', 12]), { text: 'Nové', z: 12, jdeZadat: false });
   assert.equal(J.shrnuti(J.hodnoceni({}), undefined).jdeZadat, false);
 });
-test('vyžádaný text: kdy zhruba bude', () => {
-  assert.equal(J.kdyBudeText(new Date(2026, 11, 27, 18, 50)), 'asi v 19:57');
-  assert.equal(J.kdyBudeText(new Date(2026, 11, 27, 19, 47)), 'asi v 21:57');
-  assert.equal(J.kdyBudeText(new Date(2026, 11, 27, 3, 0)), 'asi v 7:57');
-  assert.equal(J.kdyBudeText(new Date(2026, 11, 27, 23, 50)), 'asi zítra v 7:57');
-});

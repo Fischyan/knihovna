@@ -1,6 +1,6 @@
-# Pokyny pro úlohu, která píše vyžádané texty
+# Pokyny, jak napsat vyžádané texty
 
-Běží denně v 7:47, 9:47 až 23:47 (čas v Praze). Časy zná i appka: `kdyBudeText` v `js/jadro.js`, při změně upravit obojí.
+Klepnutí v appce knihu jen zařadí. Texty píše Claude najednou, až si o ně člověk řekne v chatu. Nic neběží pravidelně.
 
 1. Ve skrytém listu `Vyžádané texty` v tabulce knížky přečti `A1:E500` a `G1:G500`. Čeká řádek, který má vyplněné A i B a prázdné G. Když žádný nečeká, skonči.
 2. Pro každý čekající řádek přečti podklady ze sloupce F a napiš text podle sloupce A. Zapiš ho jen do buňky G téhož řádku. Nic jiného v tabulce neměň, řádky nemaž ani nepřesouvej. Těsně před zápisem ověř, že v A a B je pořád stejná kniha a G je prázdné.
