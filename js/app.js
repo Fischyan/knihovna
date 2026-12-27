@@ -694,7 +694,14 @@ async function prectiText(platno, hlas) {
     });
   } finally { w.terminate(); }
 }
-const najdiVic = async (dotazy) => { try { return navigator.onLine && dotazy.length ? (await D.volej('najdi', { dotazy }, 120000)).nalezene : []; } catch { return []; } };
+async function najdiVic(dotazy) {
+  if (!navigator.onLine || !dotazy.length) return [];
+  try { return (await D.volej('najdi', { dotazy }, 120000)).nalezene; } catch (x) { if (x.message !== 'Neznámý požadavek.') return []; }
+  // Starší skript hledá jen po jednom.
+  const v = dotazy.map(() => null), rada = [...dotazy.entries()];
+  await Promise.all([1, 2, 3, 4].map(async () => { for (let z; (z = rada.shift());) try { v[z[0]] = (await D.volej('hledej', { q: z[1] })).knihy.slice(0, 8); } catch { /* zůstane jako výpadek */ } }));
+  return v;
+}
 async function prectiPolici(p) {
   const ukaz = () => { if (police === p && cesta()[0].startsWith('police')) kresliVse(); };
   const stav = (s) => { p.stav = s; const el = $('#police-stav'); if (el && police === p) el.textContent = s; };
