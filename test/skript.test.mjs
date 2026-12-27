@@ -541,3 +541,16 @@ test('celý příběh: podklady z Wikipedie, jinak z recenzí, bez podkladů nic
   l.h.pop(); recenzi = 1; assert.match(s.post('dej', { id: 'a' }).chyba, /spolehlivého/); assert.equal(l.h.length, 1);
   assert.ok(!s.w.dotazu.some((u) => u.includes('supersummary')));
 });
+test('knihy z fotky se dohledají najednou, výpadek se pozná od nenalezené a nic se nezapíše', () => {
+  const s = sHodnocenim(), pred = JSON.stringify(Object.values(s.sheets).map((l) => l.h)), dotazy = [];
+  s.ctx.UrlFetchApp.fetch = (u) => {
+    const q = decodeURIComponent(u.split('q=')[1]); dotazy.push(q);
+    return q.startsWith('Výpadek') ? { ...odp('x'), getResponseCode: () => 503 } : odp(q.startsWith('Žlutý') ? "<a class='new' type='book' href='/prehled-knihy/k-2'>Žlutý kůň</a><br /><span class='pozn'> 2019, Jan Vzorný </span>" : 'nic');
+  };
+  s.ctx.UrlFetchApp.fetchAll = (p) => p.map((x) => s.ctx.UrlFetchApp.fetch(x.url));
+  const o = s.post('najdi', { dotazy: ['Žlutý kůň & spol.', 'Nikde', '', 'Výpadek'] }).nalezene;
+  assert.deepEqual(dotazy, ['Žlutý kůň & spol.', 'Nikde', 'Výpadek']);
+  assert.deepEqual(o[0].map((x) => [x.nazev, x.autor, x.cesta]), [['Žlutý kůň', 'Jan Vzorný', '/prehled-knihy/k-2']]);
+  assert.deepEqual(o.slice(1), [[], [], null]);
+  assert.equal(JSON.stringify(Object.values(s.sheets).map((l) => l.h)), pred);
+});
