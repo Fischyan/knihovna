@@ -1,5 +1,5 @@
 // Data v telefonu (IndexedDB) a srovnání se sdíleným úložištěm.
-import { sluc, noveId } from './jadro.js';
+import { sluc, noveId, NEPROVERENO } from './jadro.js';
 
 const DB = 'knihovna';
 let db;
@@ -58,21 +58,26 @@ export function obalka(id) {
 }
 export const vKolikaFronte = () => fronta.size;
 
-export async function uprav(id, pole) {
+function zapis(id, pole) {
   const cas = Date.now();
   const zmeny = {};
   const puvodni = knihy.get(id)?.f || {};
   for (const [p, h] of Object.entries(pole)) if ((puvodni[p] ?? '') !== (h ?? '') || (p === 'tagy' && puvodni[p] === undefined)) zmeny[p] = [h ?? '', cas];
-  if (!Object.keys(zmeny).length) return id;
-  const z = sluc(knihy.get(id) || { id, f: {}, t: {} }, zmeny).zaznam;
-  knihy.set(id, z);
+  if (!Object.keys(zmeny).length) return false;
+  knihy.set(id, sluc(knihy.get(id) || { id, f: {}, t: {} }, zmeny).zaznam);
   fronta.set(id, { ...(fronta.get(id) || {}), ...zmeny });
   plocheCache = null;
-  await tx(['knihy', 'fronta'], (k, f) => { k.put(z); f.put({ id, zmeny: fronta.get(id) }); });
+  return true;
+}
+// Víc knih naráz: zařadí se do fronty najednou, takže odejdou v jednom srovnání.
+export async function upravVic(polozky) {
+  const ids = polozky.filter(([id, pole]) => zapis(id, pole)).map(([id]) => id);
+  if (!ids.length) return;
+  await tx(['knihy', 'fronta'], (k, f) => ids.forEach((id) => { k.put(knihy.get(id)); if (fronta.has(id)) f.put({ id, zmeny: fronta.get(id) }); }));
   ohlas();
   srovnejBrzy();
-  return id;
 }
+export async function uprav(id, pole) { await upravVic([[id, pole]]); return id; }
 export const pridej = (pole) => uprav(noveId(), { vlast: 'Koupeno', format: 'Kniha', kStav: 'TBR', yStav: 'TBR', pridano: Date.now(), ...pole });
 
 // ---- Ceny z e-shopů ----
@@ -280,7 +285,7 @@ export function drzDily(ano) {
 }
 async function doplnDily(ids) {
   if (drzim) { ids.forEach((id) => odlozeneDily.add(id)); return; }
-  const id = ids.filter((x) => { const f = knihy.get(x)?.f; return f && !f.smazano && !f.auto && f.serie && /^https:\/\/www\.databazeknih\.cz\//.test(f.dk || ''); });
+  const id = ids.filter((x) => { const f = knihy.get(x)?.f; return f && !f.smazano && !f.auto && f.vlast !== NEPROVERENO && f.serie && /^https:\/\/www\.databazeknih\.cz\//.test(f.dk || ''); });
   if (!id.length) return;
   try {
     const { nove = [] } = await volej('dily', { id }, 100000);
