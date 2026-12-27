@@ -705,18 +705,20 @@ async function celaSerie() {
   doplnuju = { kam, hotovo: 0, celkem: 0 }; kresliVse();
   try {
     while (n.dalsi) { await nacti(kam, true); if (n.chyba) throw new Error(n.chyba); }
-    const fronta = chybejici(n), pridane = [], nazev = n.nazev;
+    const fronta = chybejici(n), nove = [], nazev = n.nazev;
     doplnuju.celkem = fronta.length; kresliVse();
     await Promise.all([1, 2, 3].map(async () => {
       for (let x; (x = fronta.shift());) {
         const u = (await D.volej('detail', { cesta: x.cesta }).catch(() => null))?.kniha || {};
         // Stejné id jako u dílů, které doplňuje automatika, takže se kniha z druhého telefonu nezdvojí.
         const id = `d${x.cesta.split('-').pop()}`;
-        await D.uprav(id, { zanr: 'Ostatní', dk: `https://www.databazeknih.cz${x.cesta}`, ...cista(u), nazev: x.nazev, autor: u.autor || x.autor, serie: nazev, dil: x.dil, obalka: u.obalka || x.nahled, format: 'Kniha', vlast: J.NEPROVERENO, kStav: 'TBR', yStav: 'TBR', pridano: Date.now(), smazano: false });
-        pridane.push(id); doplnuju.hotovo++; kresliVse();
+        nove.push([id, { zanr: 'Ostatní', dk: `https://www.databazeknih.cz${x.cesta}`, ...cista(u), nazev: x.nazev, autor: u.autor || x.autor, serie: nazev, dil: x.dil, obalka: u.obalka || x.nahled, format: 'Kniha', vlast: J.NEPROVERENO, kStav: 'TBR', yStav: 'TBR', pridano: Date.now(), smazano: false }]);
+        doplnuju.hotovo++; kresliVse();
       }
     }));
-    toast(`${nazev}: přidáno ${knih(pridane.length)}`, async () => { for (const id of pridane) await D.uprav(id, { smazano: true }); });
+    // Do tabulky musí odejít celá série naráz. Z půlky by automatika usoudila, že zbytek chybí, a dala by ho na Koupit.
+    await D.upravVic(nove);
+    toast(`${nazev}: přidáno ${knih(nove.length)}`, async () => { for (const [id] of nove) await D.uprav(id, { smazano: true }); });
     if (cesta()[0] === `najit/${kam}`) location.replace(`#/rada/${encodeURIComponent(J.klicSerie(nazev))}`);
   } catch (x) { toast(x.message); }
   doplnuju = null; kresliVse();
