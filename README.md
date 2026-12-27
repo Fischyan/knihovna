@@ -9,6 +9,7 @@ V tomhle repozitáři je jen prázdná appka. **Žádné knihy, ceny ani stavy �
 - `sw.js`: ukládá appku do zařízení; při každé změně souborů zvedni `VERZE`
 - `skript/Kod.gs`: Apps Script k tabulce (úložiště, zálohy k obnovení, dohledání podle ISBN, ceny v e-shopech, hodnocení čtenářů, podklady k textům na vyžádání (shrnutí komentářů a celý příběh píše do skrytého listu naplánovaná úloha Clauda, pokyny v `skript/zadani-textu.md`) a automatika na pozadí: časový spouštěč volá každou hodinu `naPozadi`)
 - `vendor/`: čtečka kódů [zbar-wasm](https://github.com/undecaf/zbar-wasm) (LGPL 2.1), použije se tam, kde ji nemá prohlížeč
+- `js/cteni.js`, `vendor/cteni/`: čtení hřbetů z fotky přímo v zařízení. Modely [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv6 small (Apache 2.0, převod do ONNX z [RapidOCR](https://github.com/RapidAI/RapidOCR)) počítá [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT). `znaky.json` jsou jen česká a příbuzná písmena ze slovníku modelu. Stáhnou se při první fotce a zůstanou v zařízení. Po výměně modelů zvedni `SKLAD` v `js/cteni.js`
 - `vendor/qrcode.js`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), kód pro propojení dalšího telefonu
 
 Zkoušky: `npm test`

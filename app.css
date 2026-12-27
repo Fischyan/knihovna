@@ -385,5 +385,12 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .dil small.rada-cteni{display:block;margin-top:3px;color:#e2d9d6}
 .dil.neni button{display:grid;grid-template-columns:26px 46px 1fr;gap:12px;align-items:center;width:100%;text-align:left}
 .obal.prazdny{display:grid;place-items:center;border:1px dashed var(--cara);background:none;color:var(--tlum)}.obal.prazdny svg{width:18px;height:18px}
-.jakcist{scroll-margin-top:60px}.cast>.info{padding:10px 0 0}
+.jakcist{scroll-margin-top:60px}.celaserie>.info{padding:10px 0 0}
 @media (min-width:760px){.jakcist{scroll-margin-top:100px}}
+.fotopolice{display:block;max-width:calc(100% - 2*var(--okraj));max-height:34vh;margin:6px auto 14px;border-radius:8px}
+.vyrez{display:block;max-width:calc(100% - 2*var(--okraj));max-height:120px;margin:0 var(--okraj);border-radius:6px}
+.stred{text-align:center}.vyrizeno{opacity:.55}
+.krok{display:flex;gap:12px;align-items:center;padding:12px 64px 0 var(--okraj);min-height:62px}.krok span{flex:1;font-weight:700}.krok .tlac{min-height:40px;font-size:14px}
+.krok+.nalez.volny{padding-top:14px}.nalez .najit{padding:0 var(--okraj)}button.radek{text-align:left;background:none;border:0;cursor:pointer}
+.desky>.dvoj{padding:6px var(--okraj) 16px}
+@media (min-width:760px){.jentel{display:none}}

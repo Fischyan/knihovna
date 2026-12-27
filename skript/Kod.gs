@@ -53,6 +53,7 @@ function doPost(e) {
     else if (d.akce === 'obnov') o = obnov_(String(d.kdy || ''), !d.opravdu);
     else if (d.akce === 'isbn') o = { kniha: podleIsbn_(d.isbn) };
     else if (d.akce === 'hledej') o = hledej_(d.q, +d.strana, d.jinde);
+    else if (d.akce === 'najdi') o = { nalezene: najdiVic_(d.dotazy) };
     else if (d.akce === 'vypis') o = vypis_(d.cesta, +d.strana);
     else if (d.akce === 'detail') o = { kniha: detail_(d.cesta) };
     else if (d.akce === 'ceny') o = cenyHned_(d);
@@ -434,6 +435,12 @@ function hledej_(q, strana, jinde) {
   })).map(function (r) { return r.getResponseCode() === 200 ? r.getContentText('UTF-8') : ''; });
   if (!s[0]) throw new Error('Databáze knih teď neodpovídá. Zkus to za chvíli.');
   return { knihy: knihyZeStranky_(s[0]), dalsi: maDalsi_(s[0], strana), serie: odkazy_(s[1], /href=['"](\/serie\/[\w-]+)['"][^>]*>\s*([^<]+?)\s*</g, q), autori: odkazy_(s[2], /<a href='(\/autori\/[\w-]+)'>[\s\S]*?<\/div>\s*([^<]+?)\s*</g, q) };
+}
+// Knihy z fotky poličky: ke každému hřbetu první nálezy, null když web zrovna neodpověděl.
+function najdiVic_(dotazy) {
+  obchodStav = {};
+  var adresy = [].concat(dotazy || []).slice(0, 60).map(function (q) { q = String(q || '').trim().slice(0, 120); return q.length < 2 ? '' : DK + '/vyhledavani/knihy?q=' + encodeURIComponent(q); }), t = stahni_(adresy);
+  return adresy.map(function (u) { return !u ? [] : t[u] === null ? null : knihyZeStranky_(t[u]).slice(0, 8); });
 }
 // Databáze knih nabízí i jen vzdáleně podobné série a autory, zůstanou ti, kde sedí všechna slova.
 function odkazy_(t, re, q) {
