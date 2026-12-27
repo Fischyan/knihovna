@@ -566,3 +566,36 @@ test('knihy z fotky se dohledají najednou, výpadek se pozná od nenalezené a 
   assert.deepEqual(o.slice(1), [[], [], null]);
   assert.equal(JSON.stringify(Object.values(s.sheets).map((l) => l.h)), pred);
 });
+
+// ---- Cizojazyčné knihy v e-shopech ----
+const A = 'https://www.abebooks.co.uk', I9 = '9781975393403', I10 = '9781975370312';
+const kusAbe = (id, isbn, druh, cena, post, zeme, kam = 'Czech Republic') => `<div id="book-1" class="cf result" data-csa-c-item-id="${id}"><span>ISBN&nbsp;13:&nbsp;${isbn}</span><h3>Buy ${druh}</h3><span class="x-large">CZK ${cena}</span><span>${post ? `CZK ${post}` : 'FREE'} shipping <button data-content="Orders">Learn more</button></span><br/>Ships from ${zeme} to ${kam}</div>`;
+const strMar = (isbn, cena, dni) => `<script type="application/ld+json">${JSON.stringify({ name: 'x', isbn, offers: { price: cena, availability: 'https://schema.org/LimitedAvailability', deliveryLeadTime: dni } })}</script>`;
+function sCizimi() {
+  const w = { dotazu: [], abe: 200, hlavicky: [] };
+  const fetch = (u, o) => {
+    w.dotazu.push(u);
+    if (u.startsWith(A)) { w.hlavicky.push(o?.headers?.Cookie); return w.abe === 200 ? odp(u.endsWith(I9) ? kusAbe(1, I9, 'New', '1,100.50', '96.56', 'Ireland') + kusAbe(2, I9, 'New', '400.00', '100.00', 'Ireland') + kusAbe(3, I9, 'New', '350.00', '100.00', 'United Kingdom') + kusAbe(4, I9, 'Used', '200.00', '', 'Germany') + kusAbe(5, I9, 'New', '1.00', '1.00', 'Ireland', 'U.S.A.') + kusAbe(6, I10, 'New', '1.00', '1.00', 'Ireland') : '') : { ...odp('x'), getResponseCode: () => w.abe }; }
+    if (u === `${M}/seria/wolf`) return odp(kusMar('Wolf (Volume 9)', 111, 'Skladem', '/1-wolf/11', 'angličtina') + kusMar('Wolf (Volume 9)', 331, 'Skladem', '/1-wolf/12', 'angličtina') + kusMar('Wolf (Volume 10)', 299, 'Skladem', '/1-wolf/13', 'angličtina') + kusMar('Wolf (Volume 3)', 299, 'Skladem', '/1-wolf/14', 'angličtina'));
+    if (u.endsWith('/1-wolf/11')) return odp(strMar('9780316442459', 111, 1)); // román se stejným názvem
+    if (u.endsWith('/1-wolf/12')) return odp(strMar(I9, 331, 1));
+    if (u.endsWith('/1-wolf/13')) return odp(strMar(I10, 299, 15));
+    return odp('');
+  };
+  const s = spustSkript({ Katalog: [HL] }, { fetch }), klic = s.klic(), t = Date.now() - 1e6; s.ctx.KONEC = Infinity;
+  const kn = (id, f) => ({ id, f: Object.fromEntries(Object.entries({ autor: 'Isuna Hasekura', serie: 'Wolf (manga)', vlast: 'Koupit', format: 'Kniha', ...f }).map(([p, h]) => [p, [h, t]])) });
+  const post = (akce, d = {}) => s.post({ akce, klic, ...d });
+  post('sync', { od: 0, zmeny: [kn('a', { nazev: 'Wolf (manga) 9', dil: '9', isbn: I9 }), kn('b', { nazev: 'Wolf (manga) 10', dil: '10', isbn: I10 })] });
+  return { ...s, w, post, ven: () => Object.fromEntries(post('sync', { od: 0, zmeny: [], ceny: 0 }).ceny.c.map((x) => [x[0], x[1]])) };
+}
+test('ceny: cizojazyčná kniha se pozná podle ISBN a AbeBooks má v ceně poštovné do Česka i clo', () => {
+  const s = sCizimi(); s.post('ceny', { id: ['a', 'b'], od: 0 }); const v = s.ven(), n = (id, o) => v[id].find((x) => x.o === o);
+  assert.equal(n('a', 'mar').c, 331, 'román s nižší cenou se nevezme'); assert.equal(n('b', 'mar').s, 1, 'Martinus ji teprve objedná');
+  assert.deepEqual([n('a', 'abe').c, n('a', 'abe').z, n('a', 'abe').clo], [500, 'z Irska', 0], 'z Británie by to bylo 525 i s clem');
+  assert.equal(n('a', 'abp').c, 200); assert.equal(n('b', 'abe'), undefined);
+  assert.ok(s.w.hlavicky.every((h) => /CZE/.test(h) && /CZK/.test(h)));
+  // Podruhé už se nehledá, čtou se jen stránky známých knih.
+  s.w.dotazu.length = 0; s.w.abe = 429; s.post('ceny', { id: ['a', 'b'], od: 0 });
+  assert.ok(!s.w.dotazu.some((u) => /seria|authors|sitemap|wolf\/1[14]/.test(u)));
+  assert.equal(s.ven().a.filter((x) => x.o === 'abe').length, 1, 'po chybě zůstane minulá cena');
+});

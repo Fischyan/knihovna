@@ -340,6 +340,9 @@ export const OBCHODY = {
   dob: { nazev: 'Knihy Dobrovský', post: 69, zdarma: 1299, odhad: true },
   kos: { nazev: 'Kosmas', post: 49, zdarma: 900 },
   kb: { nazev: 'Knihobot', post: 49, zdarma: 499, pouzite: true },
+  // Knihkupci z celého světa, každý posílá zvlášť. Skript proto poštovné i clo počítá rovnou do ceny.
+  abe: { nazev: 'AbeBooks', post: 0, zdarma: 0, vCene: true },
+  abp: { nazev: 'AbeBooks', post: 0, zdarma: 0, vCene: true, pouzite: true },
 };
 export const postovne = (o, suma) => (suma >= OBCHODY[o].zdarma ? 0 : OBCHODY[o].post);
 const PLATI = 8 * 864e5; // starší cena už neplatí

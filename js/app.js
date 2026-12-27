@@ -390,23 +390,24 @@ function automatika() {
 const OB = J.OBCHODY, korun = (n) => `${n.toLocaleString('cs')}\u00a0Kč`;
 const SKLAD = ['vyprodáno', 'na objednání', 'skladem'];
 const sleva = (b) => (b.vlast === 'Koupit' ? D.slevaKnihy(b.id) : null);
+const vCene = (x) => `i s poštovným${x.clo ? ' a clem' : ''}`;
 const regal = new Map(); // cena opsaná v knihkupectví, jen do zavření appky
 const odkazKoupit = (x, trida, obsah, popis) => `<a class="${trida}" href="${e(x.u)}" target="_blank" rel="noopener noreferrer" aria-label="${e(popis)}">${obsah}</a>`;
 function verdikt(n, id) {
   const v = J.porovnej(n, regal.get(id));
   if (!v) return '';
-  const { x } = v, kde = `${OB[x.o].nazev} ji má za ${korun(x.c)}${x.celkem > x.c ? `, s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : ' a poštovné je zdarma'}`;
+  const { x } = v, kde = `${OB[x.o].nazev} ji má za ${korun(x.c)}${x.celkem > x.c ? `, s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : OB[x.o].vCene ? ` ${vCene(x)}` : ' a poštovné je zdarma'}`;
   if (v.co === 'hned') return `<b class="ano">Kup ji tady${v.rozdil ? `, ušetříš ${korun(v.rozdil)}` : ''}.</b> ${kde}.${v.vetsi >= 20 ? ` Online se vyplatí, jen když objednáš víc knih a poštovné odpadne, pak o ${korun(v.vetsi)}.` : ''}`;
   if (v.co === 'stejne') return `<b class="ano">Vyjde to skoro nastejno, klidně ji vezmi hned.</b> ${kde}.`;
   return `<b class="ne">Radši ji objednej, ušetříš ${korun(v.rozdil)}.</b> ${kde}.`;
 }
-const radekObchodu = (x) => `<li>${odkazKoupit(x, `obchod ${x.s ? '' : 'neni'}`, `<span><b>${OB[x.o].nazev}</b><small>${x.pouzita ? 'použitá, ' : ''}${SKLAD[x.s]}</small></span><span class="kc"><b>${korun(x.c)}</b><small>${x.s ? (x.celkem > x.c ? `s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : 'poštovné zdarma') : ''}</small></span>${I.ven}`, `${OB[x.o].nazev}, ${korun(x.c)}, otevřít e-shop`)}</li>`;
+const radekObchodu = (x) => `<li>${odkazKoupit(x, `obchod ${x.s ? '' : 'neni'}`, `<span><b>${OB[x.o].nazev}</b><small>${x.pouzita ? 'použitá, ' : ''}${SKLAD[x.s]}${x.z ? `, pošlou ${e(x.z)}` : ''}</small></span><span class="kc"><b>${korun(x.c)}</b><small>${x.s ? (x.celkem > x.c ? `s poštovným ${OB[x.o].odhad ? 'asi ' : ''}${korun(x.celkem)}` : OB[x.o].vCene ? vCene(x) : 'poštovné zdarma') : ''}</small></span>${I.ven}`, `${OB[x.o].nazev}, ${korun(x.c)}, otevřít e-shop`)}</li>`;
 // n = nabídky, id = klíč pro cenu z regálu, b = kniha
 function nabidkyHtml(n, id, b) {
   const k = J.nabidky(n), jdou = k.filter((x) => x.s), ne = k.filter((x) => !x.s), isbn = J.normIsbn(b.isbn), hledej = encodeURIComponent(isbn || `${b.nazev} ${b.autor || ''}`), cizi = isbn && !isbn.startsWith('97880') && !b.dk;
-  const jinde = `<p class="jinde">${cizi ? `<a href="https://www.amazon.de/s?k=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na Amazon.de</a>` : `<a href="https://www.zbozi.cz/hledani/?q=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na Zboží.cz</a>`}</p>`;
+  const jinde = `<p class="jinde">${cizi ? `<a href="https://www.amazon.de/s?k=${hledej}" target="_blank" rel="noopener noreferrer">Podívat se na Amazon.de</a>` : `<a href="https://www.zbozi.cz/hledani/?q=${hledej}" target="_blank" rel="noopener noreferrer">Hledat na Zboží.cz</a>`}</p>`;
   return `${jdou.length ? `<ul class="obchody">${jdou.map(radekObchodu).join('')}</ul>` : `<p class="info">${ne.length ? 'V hlídaných e-shopech je vyprodaná.' : 'V hlídaných e-shopech není.'}</p>`}
-    ${ne.length && jdou.length ? `<p class="jinde">Vyprodáno: ${ne.map((x) => OB[x.o].nazev).join(', ')}</p>` : ''}${jdou.length ? '' : jinde}
+    ${ne.length && jdou.length ? `<p class="jinde">Vyprodáno: ${ne.map((x) => OB[x.o].nazev).join(', ')}</p>` : ''}${jdou.length && !cizi ? '' : jinde}
     ${jdou.some((x) => !x.pouzita) ? `<label class="udaj regal">V knihkupectví stojí<input inputmode="numeric" maxlength="5" placeholder="cena" data-regal="${e(id)}" value="${regal.get(id) || ''}"> Kč</label><p class="verdikt" data-verdikt="${e(id)}" aria-live="polite">${verdikt(n, id)}</p>` : ''}`;
 }
 function kdeKoupit(b) {
@@ -451,7 +452,7 @@ function koupitSerii(s) {
   const nikde = chci.filter((b) => D.cenyKnihy(b.id) && !k.some((x) => x.ma.some((m) => m.b.id === b.id)));
   const radek = (x) => {
     const klic = `${s.klic}|${x.o}`, je = rozbalenyObchod === klic, o = OB[x.o];
-    return `<li><button class="obchod" data-akce="obchod:${e(klic)}" aria-expanded="${je}"><span><b>${o.nazev}</b><small>${o.pouzite ? 'použité, ' : ''}${x.chybi.length ? `${x.ma.length} ${chci.length < 5 ? 'ze' : 'z'} ${chci.length} dílů` : chci.length > 1 ? 'všechny díly' : 'má ho'}${x.objednat ? `, ${x.objednat} na objednání` : ''}</small></span><span class="kc"><b>${o.odhad && x.post ? 'asi ' : ''}${korun(x.celkem)}</b><small>${x.post ? `z toho poštovné ${o.odhad ? 'asi ' : ''}${x.post} Kč` : 'poštovné zdarma'}</small></span><span class="sip"></span></button>
+    return `<li><button class="obchod" data-akce="obchod:${e(klic)}" aria-expanded="${je}"><span><b>${o.nazev}</b><small>${o.pouzite ? 'použité, ' : ''}${x.chybi.length ? `${x.ma.length} ${chci.length < 5 ? 'ze' : 'z'} ${chci.length} dílů` : chci.length > 1 ? 'všechny díly' : 'má ho'}${x.objednat ? `, ${x.objednat} na objednání` : ''}</small></span><span class="kc"><b>${o.odhad && x.post ? 'asi ' : ''}${korun(x.celkem)}</b><small>${x.post ? `z toho poštovné ${o.odhad ? 'asi ' : ''}${x.post} Kč` : o.vCene ? 'i s poštovným' : 'poštovné zdarma'}</small></span><span class="sip"></span></button>
       ${je ? `<div class="kosik"><p class="info">Otevři díly jeden po druhém a v e-shopu je dej do košíku.</p>${x.ma.map((m) => odkazKoupit(m, `polozka ${otevrene.has(m.u) ? 'bylo' : ''}`, `<span>${otevrene.has(m.u) ? '✓ ' : ''}${e(cisloNeboNazev(m.b))}${m.b.dil && !m.b.nazev.includes(m.b.dil) ? ` <small>${e(m.b.nazev)}</small>` : ''}</span><b>${korun(m.c)}</b>${I.ven}`, `${m.b.nazev}, ${korun(m.c)}, otevřít e-shop`)).join('')}
         ${x.chybi.map((b) => { const j = J.nejlevnejsi(D.cenyKnihy(b.id)); return j ? odkazKoupit(j, 'polozka jinde', `<span>${e(cisloNeboNazev(b))} <small>tady není, má ho ${OB[j.o].nazev}${j.pouzita ? ' (použitý)' : ''}</small></span><b>${korun(j.c)}</b>${I.ven}`, `${b.nazev}, ${OB[j.o].nazev}, ${korun(j.c)}`) : ''; }).join('')}
         ${x.post && OB[x.o].zdarma - x.suma <= 250 ? `<p class="info">Do dopravy zdarma chybí ${korun(OB[x.o].zdarma - x.suma)}.</p>` : ''}</div>` : ''}</li>`;

@@ -43,7 +43,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => vlast[k] ?? null, setProperty: (k, v) => { vlast[k] = v; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }), getUserLock: () => ({ tryLock: () => !vlast.zamceno, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
-    UrlFetchApp: { fetch, fetchAll: (p) => p.map((x) => fetch(x.url)) },
+    UrlFetchApp: { fetch, fetchAll: (p) => p.map((x) => fetch(x.url, x)) },
     Utilities: {
       sleep() {},
       getUuid: () => crypto.randomUUID(), parseDate: (d) => new Date(`${d.split('.').reverse().join('-')}T00:00:00Z`), formatDate: (d, p, f) => d.toISOString().replace('T', ' ').slice(0, /ss/.test(f) ? 19 : 10),

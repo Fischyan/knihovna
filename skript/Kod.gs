@@ -1008,8 +1008,8 @@ function stahni_(adresy) {
   adresy.forEach(function (u) { var o = obchodUrl_(u), s = obchodStav[o] || (obchodStav[o] = { vypadky: 0 }); if (u && ven[u] === undefined) { ven[u] = null; if (s.vypadky < 3) ptat.push(u); } });
   for (var i = 0; i < ptat.length; i += 8) {
     var cast = ptat.slice(i, i + 8), odp;
-    try { odp = UrlFetchApp.fetchAll(cast.map(function (u) { return { url: u, muteHttpExceptions: true }; })); } catch (e) { // jedna nedostupná adresa shodí celou várku
-      odp = cast.map(function (u) { try { return UrlFetchApp.fetch(u, { muteHttpExceptions: true }); } catch (x) { return null; } });
+    try { odp = UrlFetchApp.fetchAll(cast.map(dotaz_)); } catch (e) { // jedna nedostupná adresa shodí celou várku
+      odp = cast.map(function (u) { try { return UrlFetchApp.fetch(u, dotaz_(u)); } catch (x) { return null; } });
     }
     odp.forEach(function (r, j) {
       var s = obchodStav[obchodUrl_(cast[j])], kod = r ? r.getResponseCode() : 0;
@@ -1018,6 +1018,9 @@ function stahni_(adresy) {
   }
   return ven; // text, '' když stránka není, null při výpadku
 }
+// AbeBooks podle téhle volby ukáže ceny v korunách a poštovné do Česka.
+var ABE_DO_CESKA = 'abe_prefs=' + encodeURIComponent('{"modified":true,"curr":"CZK","shipdest":"CZE"}');
+function dotaz_(u) { var d = { url: u, muteHttpExceptions: true }; if (u.indexOf(WEBY.abe + '/') === 0) d.headers = { Cookie: ABE_DO_CESKA }; return d; }
 function obchodUrl_(u) { var s = [OBCHODY, WEBY]; for (var i = 0; i < 2; i++) for (var o in s[i]) if (String(u).indexOf(s[i][o] + '/') === 0) return o; return ''; }
 
 // Položky ze seznamů: { nazev, cena, sklad: 2 skladem | 1 na objednání | 0 není, url, jazyk, dil }
@@ -1118,7 +1121,7 @@ function najdiVMape_(t, zacatek, konec) {
 }
 // Kde má obchod knihy téhle série nebo autora. Hledá se jednou, pak se adresy pamatují; co se nenašlo, zkusí se za dva týdny znovu.
 function adresySerie_(knihy) {
-  var f = knihy[0].f, serie = slug_(f.serie), autori = [], a = { kdy: Date.now(), mar: [], dob: [], kos: [], kb: [] };
+  var f = knihy[0].f, serie = slug_(String(f.serie || '').replace(/\((manga|light novel)\)/i, '')), jenCizi = knihy.every(function (z) { return cizojazycna_(z.f); }), autori = [], a = { kdy: Date.now(), mar: [], dob: [], kos: [], kb: [] };
   knihy.forEach(function (z) { var s = slug_(String(z.f.autor || '').split(',')[0]); if (s && autori.indexOf(s) < 0) autori.push(s); });
   if (serie) { a.mar.push(OBCHODY.mar + '/seria/' + serie); a.kb.push(OBCHODY.kb + '/serie/' + serie); }
   autori.slice(0, 3).forEach(function (s) { a.mar.push(OBCHODY.mar + '/authors/' + s); });
@@ -1130,6 +1133,7 @@ function adresySerie_(knihy) {
     autori.slice(0, 3).forEach(function (s) { casti.forEach(function (u) { a.dob = a.dob.concat(najdiVMape_(mapyWebu[u], '/autori/' + s + '-', new RegExp('/autori/' + s + '-\\d+$'))); }); });
     a.dob = a.dob.slice(0, 3);
   }
+  if (jenCizi) return a; // Kosmas ani Knihobot cizojazyčné vydání podle ISBN nenabízejí
   autori.slice(0, 3).forEach(function (s) { a.kos = a.kos.concat(najdiVMape_(mapa_(OBCHODY.kos + '/sitemap_Authors.xml'), '/' + s + '/', new RegExp('/autor/\\d+/' + s + '/$'))); });
   if (!a.kos.length) { // autor v seznamu není, vede k němu některá z jeho knih
     for (var k = 0; k < knihy.length && !a.kos.length; k++) {
@@ -1205,6 +1209,108 @@ function nabidkySerie_(knihy, a, stare) {
   return ven;
 }
 
+// ---- Cizojazyčné knihy ----
+// Názvy anglických mang a light novel se pletou, rozhoduje proto jen ISBN na stránce knihy. Nalezené adresy se pamatují u série
+// v poli ci, odmítnuté v ne. Denně se čtou jen stránky známých knih, znovu hledat stačí jednou za týden nebo když přibude nový díl.
+// AbeBooks sdružuje knihkupce z celého světa, má stránku pro každé ISBN a u každého kusu i poštovné do Česka.
+var CLO = 75; // zásilky ze zemí mimo EU: 3 eura za položku od 1. 7. 2026
+var ZEME_EU = { Ireland: 'z Irska', Germany: 'z Německa', France: 'z Francie', Netherlands: 'z Nizozemska', Belgium: 'z Belgie', Austria: 'z Rakouska', Italy: 'z Itálie', Spain: 'ze Španělska', Poland: 'z Polska', Denmark: 'z Dánska', Sweden: 'ze Švédska', Finland: 'z Finska', Portugal: 'z Portugalska', Slovakia: 'ze Slovenska', 'Czech Republic': 'z Česka' };
+var ZEME_JINDE = { 'United Kingdom': 'z Británie', 'U.S.A.': 'z USA', Canada: 'z Kanady', Australia: 'z Austrálie', Japan: 'z Japonska', Switzerland: 'ze Švýcarska', India: 'z Indie' };
+function adresaAbe_(isbn) { return WEBY.abe + '/products/isbn/' + isbn; }
+// Nejlevnější nový a použitý kus. Cena je včetně poštovného a cla, protože každý prodejce posílá zvlášť.
+function abe_(t, isbn) {
+  var nej = {};
+  String(t || '').split(/<div id="book-\d+"/).slice(1).forEach(function (c) {
+    var h = cisty_(c.replace(/<button[\s\S]*?<\/button>/g, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' '), id = /data-csa-c-item-id="(\d+)"/.exec(c);
+    var m = /Buy (New|Used) CZK ([\d.,]+) (?:CZK ([\d.,]+)|FREE) shipping .*?Ships from (.+?) to Czech Republic/i.exec(h) || /Buy (New|Used) CZK ([\d.,]+) (?:CZK ([\d.,]+)|FREE) shipping .*?Ships within (Czech Republic)/i.exec(h);
+    if (!m || !id || h.replace(/[^\dX]/g, '').indexOf(isbn) < 0) return;
+    var cislo = function (s) { return +String(s || '0').replace(/,/g, ''); }, eu = ZEME_EU[m[4]], druh = /new/i.test(m[1]) ? 'abe' : 'abp';
+    var cena = Math.round(cislo(m[2]) + cislo(m[3])) + (eu ? 0 : CLO);
+    if (!nej[druh] || cena < nej[druh].cena) nej[druh] = { cena: cena, sklad: 2, url: WEBY.abe + '/servlet/BookDetailsPL?bi=' + id[1], z: eu || ZEME_JINDE[m[4]] || 'ze zahraničí', clo: eu ? 0 : 1 };
+  });
+  if (nej.abe && nej.abp && nej.abe.cena <= nej.abp.cena) delete nej.abp; // použitá se vyplatí, jen když je levnější
+  return nej;
+}
+function strankaCizi_(o, t) {
+  var p = produkt_(t), za = o === 'mar' && /"deliveryLeadTime"\s*:\s*(\d+)/.exec(t || '');
+  if (p && za && +za[1] > 5 && p.sklad) p.sklad = 1; // Martinus ji teprve objedná u dodavatele
+  return p;
+}
+function nabidkyCizi_(knihy, a) {
+  var ven = {}, ted = Date.now(), podle = {}, slova = {}, cisla = {}, nove = false;
+  a.ci = a.ci || {}; a.ne = a.ne || []; a.zk = a.zk || [];
+  knihy.forEach(function (z) {
+    var i = isbn13_(z.f.isbn); ven[z.id] = { n: [], zkuseno: {}, x: [] }; (podle[i] = podle[i] || []).push(z); a.ci[i] = a.ci[i] || {};
+    if (a.zk.indexOf(i) < 0) nove = true;
+    holy_(z.f.nazev + ' ' + (z.f.serie || '')).split(' ').forEach(function (s) { if (s.length > 3 && !/^\d+$/.test(s)) slova[s] = 1; });
+    cisla[cislo_(z.f.dil) || 0] = 1;
+  });
+  var isbn = Object.keys(podle), pridej = function (i, o, p, u) { podle[i].forEach(function (z) { var n = { o: o, c: p.cena, s: p.sklad, u: p.url || u, k: ted }; if (p.z) { n.z = p.z; n.clo = p.clo; } ven[z.id].n.push(n); }); };
+  var zkuseno = function (i, o) { podle[i].forEach(function (z) { ven[z.id].zkuseno[o] = true; }); };
+  // Známé adresy a AbeBooks.
+  var ptat = [], texty;
+  isbn.forEach(function (i) { ['mar', 'dob'].forEach(function (o) { if (a.ci[i][o]) ptat.push([o, i, a.ci[i][o]]); }); });
+  texty = stahni_(ptat.map(function (x) { return x[2]; }));
+  var abe = isbn.map(adresaAbe_), poAbe = function (u) { // na rychlé dotazy odpovídá chybou 429, proto po třech s přestávkou
+    for (var k = 0; k < u.length; k += 3) { if (k) Utilities.sleep(1200); var t = stahni_(u.slice(k, k + 3)); for (var x in t) texty[x] = t[x]; }
+  };
+  poAbe(abe);
+  var znovu = abe.filter(function (u) { return texty[u] === null; });
+  if (znovu.length && znovu.length < 6) { Utilities.sleep(4000); poAbe(znovu); }
+  isbn.forEach(function (i) { ptat.push(['abe', i, adresaAbe_(i)]); });
+  ptat.forEach(function (x) {
+    var t = texty[x[2]], o = x[0], i = x[1];
+    if (t === null) return;
+    zkuseno(i, o);
+    if (o === 'abe') { zkuseno(i, 'abp'); var n = abe_(t, i); for (var d in n) pridej(i, d, n[d]); return; }
+    var p = strankaCizi_(o, t);
+    if (p && p.isbn === i) pridej(i, o, p, x[2]); else if (!p || p.isbn) delete a.ci[i][o];
+  });
+  if (!nove && ted - (a.hl || 0) < 7 * DEN) return ven;
+
+  // Hledání: seznamy série a autora, u Dobrovského pak i knihy vypsané na stránkách těch nalezených.
+  var vypadek = false, videl = {}, cti = function (u) { var t = stahni_(u); u.forEach(function (x) { if (t[x] === null) vypadek = true; }); return t; };
+  ['mar', 'dob'].forEach(function (o) {
+    var seznamy = a[o].slice(), fn = o === 'mar' ? polozkyMar_ : polozkyDob_, overeno = 0;
+    if (o === 'mar') { // další strany seznamů
+      var prvni = cti(seznamy), dalsi = [];
+      seznamy.forEach(function (u) {
+        var m, re = /href="(\/l\?(?:series|authors)%5B0%5D=\d+&amp;page=(\d+))"/g, stran = 1, vzor = '';
+        while ((m = re.exec(prvni[u] || ''))) { stran = Math.max(stran, +m[2]); vzor = m[1]; }
+        for (var s = 2; s <= Math.min(stran, 6); s++) dalsi.push(OBCHODY.mar + cisty_(vzor).replace(/page=\d+/, 'page=' + s));
+      });
+      var zbytek = cti(dalsi); texty = seznamy.map(function (u) { return prvni[u]; }).concat(dalsi.map(function (u) { return zbytek[u]; }));
+    } else { var t0 = cti(seznamy); texty = seznamy.map(function (u) { return t0[u]; }); }
+    for (var kolo = 0; kolo < 5 && texty.length; kolo++) {
+      var overit = [];
+      texty.forEach(function (t) {
+        fn(t).forEach(function (p) {
+          var h = holy_(p.nazev), c = (h.match(/\d+/g) || [0]).map(Number);
+          if (videl[p.url] || a.ne.indexOf(p.url) >= 0 || !/\/kniha(\/|$)/.test(p.url.slice(OBCHODY[o].length) + '/') && o === 'dob' || !c.some(function (x) { return cisla[x]; }) && !cisla[0]) return;
+          if (!h.split(' ').some(function (s) { return slova[s]; }) || (p.jazyk && !/angli/.test(p.jazyk)) || NENI_KNIHA.test(h)) return;
+          videl[p.url] = 1;
+          if (!isbn.some(function (i) { return a.ci[i][o] === p.url; })) overit.push(p.url);
+        });
+      });
+      overit = overit.slice(0, 60 - overeno); overeno += overit.length;
+      if (!overit.length || isbn.every(function (i) { return a.ci[i][o]; })) break;
+      var nalez = cti(overit); texty = [];
+      overit.forEach(function (u) {
+        var t = nalez[u], p = t && strankaCizi_(o, t), i = p && p.isbn;
+        if (t === null) return;
+        if (o === 'dob') texty.push(t);
+        if (!i || !podle[i]) { a.ne.push(u); return; }
+        if (!a.ci[i][o]) { a.ci[i][o] = u; pridej(i, o, p, u); }
+      });
+    }
+    if (!vypadek) isbn.forEach(function (i) { if (!a.ci[i][o]) zkuseno(i, o); }); // nikde ji nemají
+  });
+  a.ne = a.ne.slice(-300); a.zk = isbn;
+  if (!vypadek) a.hl = ted;
+  a.zmena = true;
+  return ven;
+}
+
 // ---- Uložení a slevy ----
 function listCeny_(ss, nazev) {
   var s = ss.getSheetByName(nazev);
@@ -1239,9 +1345,9 @@ function ulozCeny_(nove, nazev) {
 }
 // Nové nabídky doplní ke starým. Obchod, který teď neodpověděl, si nechá minulou cenu. Do nabídek použitých knih se sleva nepočítá.
 function slozCeny_(stara, r) {
-  var n = r.n.concat(((stara || {}).n || []).filter(function (x) { return !r.zkuseno[x.o] && Date.now() - x.k < 7 * DEN; }));
+  var n = r.n.concat(((stara || {}).n || []).filter(function (x) { return !r.zkuseno[x.o] && Date.now() - x.k < 7 * DEN && !r.n.some(function (y) { return y.o === x.o; }); }));
   var ven = { n: n, x: r.x, b: ((stara || {}).b || []).slice() }, den = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
-  var nove = n.filter(function (x) { return x.o !== 'kb'; }), min = function (v) { return v.length ? Math.min.apply(null, v.map(function (x) { return x.c; })) : 0; };
+  var nove = n.filter(function (x) { return x.o !== 'kb' && x.o !== 'abp'; }), min = function (v) { return v.length ? Math.min.apply(null, v.map(function (x) { return x.c; })) : 0; };
   var dnes = min(nove), kKoupi = min(nove.filter(function (x) { return x.s; })), drive = ven.b.filter(function (x) { return x[0] !== den; });
   // Obvyklá cena = prostřední z nejlepších cen za poslední měsíc. Slevu poznáme, až když ji máme aspoň ze tří dnů.
   if (drive.length >= 3 && kKoupi) {
@@ -1256,9 +1362,16 @@ function hlidat_(z) { return z.f.vlast === 'Koupit' && !!z.f.nazev; }
 function klicCen_(f) { return holy_(f.serie) || holy_(f.autor) || holy_(f.nazev); }
 function zpracujCeny_(knihy, stare) {
   var klic = '@' + klicCen_(knihy[0].f), a = stare[klic], nove = {}, stari = a ? Date.now() - a.kdy : 1e15;
-  var uplne = a && a.mar.length && a.dob.length && a.kos.length;
-  if (!a || stari > (uplne ? 60 : 14) * DEN) { a = adresySerie_(knihy); nove[klic] = stare[klic] = a; }
-  var r = nabidkySerie_(knihy, a, stare);
+  var uplne = a && a.mar.length && a.dob.length && (a.kos.length || a.ci);
+  var cizi = knihy.filter(function (z) { return cizojazycna_(z.f); }), ceske = knihy.filter(function (z) { return !cizojazycna_(z.f); });
+  if (!a || stari > (uplne ? 60 : 14) * DEN) {
+    var b = adresySerie_(knihy);
+    if (a) ['ci', 'ne', 'zk', 'hl'].forEach(function (p) { if (a[p]) b[p] = a[p]; });
+    a = nove[klic] = stare[klic] = b;
+  }
+  var r = ceske.length ? nabidkySerie_(ceske, a, stare) : {}, c = cizi.length ? nabidkyCizi_(cizi, a) : {};
+  for (var id in c) r[id] = c[id];
+  if (a.zmena) { delete a.zmena; nove[klic] = a; }
   knihy.forEach(function (z) { nove[z.id] = stare[z.id] = slozCeny_(stare[z.id], r[z.id]); });
   ulozCeny_(nove);
 }
@@ -1293,7 +1406,7 @@ function cenyHned_(d) {
     var f = {}; ['nazev', 'autor', 'serie', 'dil', 'isbn', 'dk', 'format'].forEach(function (p) { f[p] = String(d.kniha[p] || '').slice(0, 300); });
     if (!f.nazev) throw new Error('Kniha nemá název.');
     var z = { id: 'x', f: f };
-    var r = nabidkySerie_([z], adresySerie_([z]), {});
+    var r = cizojazycna_(f) ? nabidkyCizi_([z], adresySerie_([z])) : nabidkySerie_([z], adresySerie_([z]), {});
     zapisObchody_();
     return { n: r.x.n };
   }
@@ -1312,7 +1425,7 @@ function slevy_() {
 // ---- Hodnocení čtenářů ----
 // Databáze knih (i se shrnutím komentářů, které sama zveřejňuje), Goodreads a u známějších knih Open Library.
 // Bere se jen to, co weby robotům dovolují: Goodreads nemá číst /search ani /work, ČBDB skripty odmítá, proto tu není.
-var LIST_HODNOCENI = 'Hodnocení', WEBY = { dk: DK, gr: 'https://www.goodreads.com', ol: 'https://openlibrary.org', wen: 'https://en.wikipedia.org', wcs: 'https://cs.wikipedia.org' };
+var LIST_HODNOCENI = 'Hodnocení', WEBY = { dk: DK, gr: 'https://www.goodreads.com', ol: 'https://openlibrary.org', wen: 'https://en.wikipedia.org', wcs: 'https://cs.wikipedia.org', abe: 'https://www.abebooks.co.uk' };
 var OL_ASPON = 10; // hodnocení od pár lidí nic neříká
 function hodnoceniDK_(t, url) {
   var p = /class='ratValue'>\s*(\d+)/.exec(t), n = /"ratingCount":\s*"?(\d+)/.exec(t), s = /Co říkají o knize uživatelé\?<\/h2>\s*<p[^>]*>([\s\S]*?)<\/p>/.exec(t);
