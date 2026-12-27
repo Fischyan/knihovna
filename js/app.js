@@ -92,7 +92,7 @@ const kresli = (polozky) => polozky.map((x) => (x.s ? kartaSerie(x.s) : karta(x.
 const rada = (nadpis, polozky, odkaz = '') => (polozky.length
   ? `<section class="rada"><header><h2>${e(nadpis)}</h2>${odkaz ? `<a href="${odkaz}">Všechny</a>` : ''}</header><div class="obalpas"><button class="sipka vlevo" data-akce="posun:-1" tabindex="-1" aria-hidden="true">${I.vlevo}</button><div class="pas">${kresli(polozky.slice(0, 24))}</div><button class="sipka vpravo" data-akce="posun:1" tabindex="-1" aria-hidden="true">${I.vpravo}</button></div></section>` : '');
 
-const cip = (text, ano, akce, trida = '') => `<button class="cip ${trida}" aria-pressed="${ano}" data-akce="${akce}">${e(text)}</button>`;
+const cip = (text, ano, akce, trida = '', popis = text) => `<button class="cip ${trida}" aria-pressed="${ano}" data-akce="${akce}"${popis === text ? '' : ` aria-label="${e(popis)}" title="${e(popis)}"`}>${e(text)}</button>`;
 // Každý stav má v celé appce jednu barvu, určují ji třídy .b-… ve stylech.
 const barva = (v) => `b-${J.bezDiakritiky(v).replace(/ /g, '-')}`;
 const pocet = (n, a, b, c) => `${n} ${n === 1 ? a : n > 1 && n < 5 ? b : c}`;
@@ -470,7 +470,9 @@ const veSleve = () => D.seznam().filter(sleva).sort((a, b) => sleva(b).od - slev
 
 // ---- Karta knihy a série ----
 const mujStav = (b) => `<span class="stavek ${barva(b[LIDE[ja()].stav])}">${e(b[LIDE[ja()].stav])}</span>`;
-const dil = (b, { id, rychle, cislo = b.dil || '', pozn = '' }) => `<div class="dil" ${b.id === id ? 'aria-current="true"' : ''}><a href="#/kniha/${e(b.id)}"><span class="cis">${e(cislo)}</span>${obal(b)}<div><h3>${e(b.nazev)}</h3><small>${format(b)}${rychle && !J.zapujcena(b) && !b.vyjde && !neprovereno(b) ? '' : stitek(b)}${rychle && ['TBR', 'Přečteno', 'Nebudu'].includes(b[LIDE[ja()].stav]) ? '' : mujStav(b)}${rychle && b[LIDE[ja()].stav] === 'Přečteno' && b[LIDE[ja()].datum] ? `<span>${e(b[LIDE[ja()].datum])}</span>` : ''}</small>${pozn ? `<small class="rada-cteni">${pozn}</small>` : ''}</div></a>${rychle ? tlacitka(b) : ''}</div>`;
+// V úzkém řádku dílu stačí na tlačítku „Čeká“, celé znění zůstává v popisku.
+const KRATCE = { 'Čeká na vydání': 'Čeká' };
+const dil = (b, { id, rychle, cislo = b.dil || '', pozn = '' }) => `<div class="dil" ${b.id === id ? 'aria-current="true"' : ''}><a href="#/kniha/${e(b.id)}"><span class="cis">${e(cislo)}</span>${obal(b)}<div><h3>${e(b.nazev)}</h3><small>${format(b)}${rychle && !J.zapujcena(b) && !b.vyjde && !neprovereno(b) ? '' : stitek(b)}${rychle && ['TBR', 'Přečteno', 'Nebudu'].includes(b[LIDE[ja()].stav]) ? '' : mujStav(b)}${rychle && b[LIDE[ja()].stav] === 'Přečteno' && b[LIDE[ja()].datum] ? `<span>${e(b[LIDE[ja()].datum])}</span>` : ''}</small>${pozn ? `<small class="rada-cteni">${pozn}</small>` : ''}</div></a>${rychle ? tlacitka(b, undefined, KRATCE) : ''}</div>`;
 // Díly v pořadí čtení, u složitějších sérií rozdělené na vnitřní. cele = i s knihami, které patří do jiné série nebo v knihovně chybí.
 function dily(s, id, rychle, cele) {
   const v = varianta(s);
@@ -507,9 +509,9 @@ function kdyCist(b, s) {
 }
 // Rychlé změny přímo v přehledu série, bez otevírání jednotlivých dílů.
 const poleData = (b, p = LIDE[ja()]) => (b[p.stav] === 'Přečteno' ? `<label class="udaj">Přečteno dne<input type="date" max="${J.naIso(J.dnes())}" value="${J.naIso(b[p.datum])}" data-pole="${e(b.id)}:${p.datum}"></label>` : '');
-const tlacitka = (b, stavy = ['TBR', 'Přečteno', 'Nebudu']) => {
+const tlacitka = (b, stavy = ['TBR', 'Přečteno', 'Nebudu'], kratce = {}) => {
   const p = LIDE[ja()].stav;
-  return `<div class="rychle"><div>${stavy.map((v) => cip(v, b[p] === v, `stav:${b.id}:${p}:${v}`, `maly ${barva(v)}`)).join('')}</div><div>${VLASTNICTVI.map((v) => cip(v, b.vlast === v, `vlast:${b.id}:${v}`, `maly ${barva(v)}`)).join('')}</div></div>`;
+  return `<div class="rychle"><div>${stavy.map((v) => cip(v, b[p] === v, `stav:${b.id}:${p}:${v}`, `maly ${barva(v)}`)).join('')}</div><div>${VLASTNICTVI.map((v) => cip(kratce[v] || v, b.vlast === v, `vlast:${b.id}:${v}`, `maly ${barva(v)}`, v)).join('')}</div></div>`;
 };
 // Co by hromadné tlačítko v sérii změnilo. Přečtené a rozečtené díly nechá „Zbytek do TBR“ i „Zbytek nebudu“ být, nevydané se přeskočí.
 const HROMADNE = {
