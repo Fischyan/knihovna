@@ -264,6 +264,23 @@ function preklepy(slovo, text) {
   }
   return Math.min(...m);
 }
+// Hřbety z několika fotek. Kniha zachycená na dvou fotkách zůstane jednou, a to s úplnějším textem. Jiné číslo znamená jiný díl.
+export function spojFotky(fotky) {
+  const holy = (h) => bezDiakritiky(h.text).replace(/ /g, ''), cisla = (h) => (bezDiakritiky(h.text).match(/\b\d+\b/g) || []).sort().join();
+  const stejne = (m, n) => {
+    const [a, b] = [holy(m), holy(n)].sort((x, y) => x.length - y.length);
+    return cisla(m) === cisla(n) && (a === b || (a.length > 7 && a.length >= 0.7 * b.length && preklepy(a, b) <= 0.15 * a.length));
+  };
+  const v = [];
+  for (const f of fotky) {
+    const drive = v.length;
+    for (const h of f) {
+      const i = v.findIndex((x, j) => j < drive && stejne(x, h));
+      if (i < 0) v.push(h); else if (holy(h).length > holy(v[i]).length) v[i] = h;
+    }
+  }
+  return v;
+}
 const cteniTextu = (h) => {
   const text = bezDiakritiky(h.text), slova = new Set(text.split(' ')), cely = text.replace(/ /g, '');
   return { slova, cely, je: (w) => (w.length < 4 ? slova.has(w) : preklepy(w, cely) <= Math.floor(w.length / 4)) };
@@ -276,13 +293,40 @@ export function maAutora(h, x) {
 export function vyberNalez(h, nalezene) {
   const { slova, cely, je } = cteniTextu(h);
   const v = nalezene.map((x) => {
-    const n = bezDiakritiky(x.nazev).split(' ').filter(Boolean), delka = n.join('').length;
+    const n = bezDiakritiky(x.nazev).split(' ').filter((w) => w && w !== 'volume' && w !== 'vol'), delka = n.join('').length;
     const podil = delka ? Math.max(n.filter(je).join('').length / delka, delka > 5 ? 1 - preklepy(n.join(''), cely) / delka : 0) : 0;
-    const autor = maAutora(h, x), cisla = n.filter((w) => /^\d+$/.test(w)).every((w) => slova.has(w));
-    return { x, autor, podil, delka, s: !cisla ? 0 : podil >= 0.85 ? (autor ? 3 : 1) : autor && podil > 0.35 ? 2 : 0 };
+    const autor = maAutora(h, x), cisla = n.filter((w) => /^t?\d+$/.test(w)).every((w) => slova.has(w.replace('t', ''))) && (!n.includes('chapter') || slova.has('chapter'));
+    // Zahraniční vydání má číslo dílu v názvu. Když je na hřbetu a v názvu ne, může jít o jiný díl.
+    const bezDilu = x.dilo && !n.some((w) => /^\d+$/.test(w)) && [...slova].some((w) => /^\d{1,2}$/.test(w));
+    return { x, autor, podil, delka, s: !cisla ? 0 : podil >= 0.85 ? (!autor ? 1 : bezDilu ? 2 : 3) : autor && podil > 0.35 ? 2 : 0 };
   }).filter((y) => y.s).sort((m, n) => n.s - m.s || (m.s === 2 ? n.podil - m.podil : n.delka - m.delka));
   const [nej, druhy2] = v;
   return { nej: nej?.x || null, jista: nej?.s === 3 && !(druhy2?.s === 3 && druhy2.delka === nej.delka) };
+}
+
+// ---- Zahraniční knihy z Open Library ----
+const JAZYKY = { cze: 'česky', slo: 'slovensky', eng: 'anglicky', ger: 'německy', fre: 'francouzsky', spa: 'španělsky', ita: 'italsky', pol: 'polsky', por: 'portugalsky', dut: 'nizozemsky', rus: 'rusky', ukr: 'ukrajinsky', jpn: 'japonsky', kor: 'korejsky', chi: 'čínsky' };
+export const latinkou = (s) => !/[^\P{L}\p{Script=Latin}]/u.test(s || '');
+const isbn13 = (m) => (m || []).find((x) => /^97[89]\d{10}$/.test(x)) || '', rokVydani = (s) => /\d{4}/.exec(s || '')?.[0] || '';
+function cizi(titul, udaje, obrazek) {
+  const nazev = String(titul || '').replace(/[‐‑]/g, '-').trim(), d = /^(.{2,}?)[,:]?\s+(?:volume|vol\.?)\s*(\d+)$/i.exec(nazev), o = obrazek > 0 ? `https://covers.openlibrary.org/b/id/${obrazek}-L.jpg` : '';
+  return { nazev, serie: d ? d[1] : '', dil: d ? d[2] : '', nahled: o, obalka: o, ...udaje };
+}
+// Dílo se v katalogu jmenuje původním jazykem, třeba japonsky. Vydání, které nejlíp sedí na hledaný text, je v editions.
+export function zOpenLibrary(d) {
+  const v = d.editions?.docs?.[0], jm = d.author_name || [], jine = (d.author_alternative_name || []).filter((x) => latinkou(x) && !/;/.test(x));
+  const autor = jm.every(latinkou) ? jm.slice(0, 3).join(', ') : jm.filter(latinkou).join(', ') || jine.find((x) => x !== x.toUpperCase() && !/\p{Lu}{2}/u.test(x)) || jine[0] || jm.join(', ');
+  return cizi((v && (v.language || !latinkou(d.title)) && v.title) || d.title, { autor, rok: rokVydani(v?.publish_date?.[0]) || String(d.first_publish_year || ''), isbn: isbn13(v?.isbn), jazyk: JAZYKY[v?.language?.[0]] || '', dilo: d.key || '' }, v?.cover_i || (v ? 0 : d.cover_i));
+}
+export const bezKopii = (m) => { const bylo = new Set(); return m.filter((x) => { const k = bezDiakritiky(`${x.nazev} ${x.autor}`); return x.nazev && !bylo.has(k) && bylo.add(k); }); };
+// Open Library hledá všechna slova naráz, takže nakladatel na hřbetu výsledky zkazí.
+export const ciziDotazy = (h) => [...new Set([h.text, ...(h.casti.length > 2 ? [h.casti.slice(0, -1).join(' ')] : []), ...dalsiDotazy(h)])];
+// Všechna vydání jednoho díla k výběru: napřed v jazyce vybraného, pak česká, v každém jazyce od nejnovějšího.
+export function vydaniDila(zaznamy, x) {
+  const poradi = (y) => (y.jazyk && y.jazyk === x.jazyk ? 0 : y.jazyk === 'česky' ? 1 : y.jazyk ? 2 : 3), bylo = new Set();
+  return zaznamy.map((z) => cizi(z.title, { autor: x.autor, rok: rokVydani(z.publish_date), isbn: isbn13(z.isbn_13), jazyk: JAZYKY[z.languages?.[0]?.key?.split('/').pop()] || '', nakladatel: z.publishers?.[0] || '', dilo: x.dilo }, z.covers?.[0]))
+    .filter((y) => { const k = y.isbn || `${y.nazev}|${y.rok}|${y.nakladatel}`; return y.nazev && !bylo.has(k) && bylo.add(k); })
+    .sort((m, n) => poradi(m) - poradi(n) || m.jazyk.localeCompare(n.jazyk, 'cs') || n.rok - m.rok);
 }
 
 // ---- Ceny v e-shopech ----

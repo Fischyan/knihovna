@@ -168,3 +168,43 @@ test('hřbet a nálezy: jistá jen při shodě názvu i autora, překlepy čten�
   assert.equal(v('MANGA 7 KENTARO VZOR', m).jista, false);
   assert.deepEqual(v('KŮŇ', []), { nej: null, jista: false });
 });
+
+test('zahraniční kniha se bere ve vydání z hřbetu, ne v původním jazyce', () => {
+  const dilo = { key: '/works/OL1W', title: 'Re:ゼロから始める異世界生活 3', author_name: ['長月達平'], author_alternative_name: ['長月 達平', 'Tappei NAGATSUKI', 'Tappei Nagatsuki', 'Tappei Nagatsuki;'], first_publish_year: 2014,
+    editions: { docs: [{ title: 'Re:Zero ‐Starting Life in Another World‐, Volume 3', language: ['eng'], isbn: ['0316398403', '9780316398404'], cover_i: 15150650, publish_date: ['2017-03-21'] }] } };
+  const x = J.zOpenLibrary(dilo), o = 'https://covers.openlibrary.org/b/id/15150650-L.jpg';
+  assert.deepEqual(x, { nazev: 'Re:Zero -Starting Life in Another World-, Volume 3', autor: 'Tappei Nagatsuki', serie: 'Re:Zero -Starting Life in Another World-', dil: '3', rok: '2017', isbn: '9780316398404', nahled: o, obalka: o, jazyk: 'anglicky', dilo: '/works/OL1W' });
+  const h = { text: 'RE:ZERO STARTING LIFE IN ANOTHER WORLD 3 TAPPEI NAGATSUKI YEN ON' };
+  assert.deepEqual(J.vyberNalez(h, [x]), { nej: x, jista: true });
+  assert.equal(J.vyberNalez({ text: h.text.replace(' 3 ', ' 4 ') }, [x]).nej, null); // jiný díl
+  const bez = J.zOpenLibrary({ key: '/works/OL2W', title: 'Powerless', author_name: ['Lauren Roberts'], first_publish_year: 2023 });
+  assert.deepEqual([bez.nazev, bez.autor, bez.rok, bez.isbn, bez.serie, bez.jazyk], ['Powerless', 'Lauren Roberts', '2023', '', '', '']);
+});
+
+test('vydání téže knihy: napřed jazyk vybraného, pak české, bez kopií', () => {
+  const v = (title, jazyk, isbn, rok, publishers = ['X']) => ({ title, languages: jazyk ? [{ key: `/languages/${jazyk}` }] : undefined, isbn_13: isbn ? [isbn] : undefined, publish_date: rok, publishers, covers: [-1] });
+  const x = { nazev: 'Powerless', autor: 'Lauren Roberts', jazyk: 'anglicky', dilo: '/works/OL2W' };
+  const m = J.vydaniDila([v('Sin poderes', 'spa', '9788400000001', '2024'), v('Bezmocná', 'cze', '9788000000008', '2024'), v('Powerless', 'eng', '9781398540194', '2023'), v('Powerless', 'eng', '9781665954884', 'November 7, 2025'), v('Powerless', 'eng', '9781398540194', '2023')], x);
+  assert.deepEqual(m.map((y) => [y.nazev, y.jazyk, y.rok]), [['Powerless', 'anglicky', '2025'], ['Powerless', 'anglicky', '2023'], ['Bezmocná', 'česky', '2024'], ['Sin poderes', 'španělsky', '2024']]);
+  assert.equal(m[0].autor, 'Lauren Roberts'); assert.equal(m[0].nakladatel, 'X'); assert.equal(m[0].nahled, ''); assert.equal(m[0].dilo, x.dilo);
+});
+
+test('zahraniční nález: bez čísla dílu z hřbetu nebo jen kapitola není jistý, stejná kniha se nepočítá dvakrát', () => {
+  const x = (nazev, autor = 'Kugane Maruyama', navic) => ({ nazev, autor, dilo: `/works/${nazev}`, jazyk: 'anglicky', ...navic }), h = (...casti) => ({ casti, text: casti.join(' ') });
+  const o = J.vyberNalez(h('OVERLORD', '2', 'KUGANE MARUYAMA'), [x('Overlord')]);
+  assert.deepEqual([o.nej.nazev, o.jista], ['Overlord', false]);
+  assert.equal(J.vyberNalez(h('OVERLORD', 'KUGANE MARUYAMA'), [x('Overlord')]).jista, true);
+  assert.equal(J.vyberNalez(h('RE:ZERO STARTING LIFE IN ANOTHER WORLD', '1', 'TAPPEI NAGATSUKI'), [x('Re : ZERO -Starting Life in Another World-, Chapter 1', 'Tappei Nagatsuki')]).nej, null);
+  assert.equal(J.bezKopii([x('A Court of Mist'), x('a court of mist'), x('A Court of Mist', 'Jiný Autor')]).length, 2);
+  assert.deepEqual(J.ciziDotazy(h('FOURTH WING', 'REBECCA YARROS', 'PIATKUS')).slice(0, 2), ['FOURTH WING REBECCA YARROS PIATKUS', 'FOURTH WING REBECCA YARROS']);
+  assert.equal(J.zOpenLibrary({ key: '/works/OL3W', title: 'The Hobbit', author_name: ['J.R.R. Tolkien'], editions: { docs: [{ title: 'Hobbit, The (Unwin Books) Paperback' }] } }).nazev, 'The Hobbit'); // vydání bez jazyka bývá zapsané ledabyle
+});
+
+test('hřbet zachycený na dvou fotkách zůstane jednou, jiný díl a jiná kniha se neztratí', () => {
+  const h = (text) => ({ text }), t = (...f) => J.spojFotky(f.map((m) => m.map(h))).map((x) => x.text);
+  assert.deepEqual(t(['POWERLESS LAUREN ROBERTS', 'ČAJOVÁ BOUŘE HAFSAH FAIZAL'], ['OWERLES LAUREN ROBERTS', 'FOURTH WING REBECCA YARROS']), ['POWERLESS LAUREN ROBERTS', 'ČAJOVÁ BOUŘE HAFSAH FAIZAL', 'FOURTH WING REBECCA YARROS']);
+  assert.deepEqual(t(['ČAJOVÁ BOUŘE HAFSAH FAIZ'], ['ČAJOVÁ BOUŘE HAFSAH FAIZAL']), ['ČAJOVÁ BOUŘE HAFSAH FAIZAL']); // zůstane úplnější
+  assert.deepEqual(t(['NARUTO 3 KIŠIMOTO'], ['NARUTO 4 KIŠIMOTO', 'NARUTO KIŠIMOTO']).length, 3);
+  assert.deepEqual(t(['DUNA'], ['DUNA', 'DUNA SPASITEL FRANK HERBERT']).length, 2);
+  assert.deepEqual(t(['SAMA DOMA', 'SAMA DOMA']).length, 2); // na jedné fotce jsou to dva výtisky
+});
