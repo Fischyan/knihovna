@@ -22,6 +22,7 @@ async function pripravit() {
     }
     data[n] = await o.arrayBuffer();
   }
+  postMessage({ krok: 'Spouštím čtečku…' });
   ort.env.wasm.numThreads = 1; // víc vláken GitHub Pages nedovolí
   ort.env.wasm.wasmBinary = data['ort.wasm'];
   const znaky = Object.entries(JSON.parse(new TextDecoder().decode(data['znaky.json']))).map(([i, z]) => [+i, z]);
@@ -97,6 +98,7 @@ async function precti({ rec, znaky }, obr, m, o, otoc) { // otoc = o kolik čtvr
 
 async function cti(obraz) {
   const nast = await (pripraveno ||= pripravit().catch((x) => { pripraveno = null; throw x; }));
+  postMessage({ krok: 'Hledám text na fotce, na telefonu to může chvíli trvat…' });
   // Text na hřbetech běží většinou zdola nahoru, po otočení fotky doprava leží vodorovně.
   const obr = new OffscreenCanvas(obraz.height, obraz.width), octx = obr.getContext('2d');
   octx.translate(obraz.height, 0); octx.rotate(Math.PI / 2); octx.drawImage(obraz, 0, 0);
