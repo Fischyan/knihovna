@@ -258,8 +258,8 @@ export function hodnoceni(h) {
 
 // Co ukázat pod známkami: vyžádané shrnutí má přednost před tím z Databáze knih. Požádat jde, když chybí nebo je moc krátké.
 export function shrnuti(h, vyzadane) {
-  const text = vyzadane || h.shrnuti;
-  return { text, claude: !!vyzadane, ceka: vyzadane === '', jdeZadat: vyzadane === undefined && h.weby.length > 0 && text.length < 300 };
+  const text = vyzadane?.[0] || h.shrnuti;
+  return { text, z: vyzadane?.[1] || 0, jdeZadat: !vyzadane && h.weby.length > 0 && text.length < 300 };
 }
 
 // ---- Hlídání automatiky ----

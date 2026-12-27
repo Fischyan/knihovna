@@ -119,9 +119,9 @@ test('hodnocení: průměr je z webů v procentech, web s pár hlasy ho nezkresl
 });
 test('shrnutí: vyžádané má přednost, požádat jde jen když chybí nebo je krátké', () => {
   const h = (s) => J.hodnoceni({ dk: { p: 80, n: 50, u: 'https://x/' }, s });
-  assert.deepEqual(J.shrnuti(h(''), undefined), { text: '', claude: false, ceka: false, jdeZadat: true });
+  assert.deepEqual(J.shrnuti(h(''), undefined), { text: '', z: 0, jdeZadat: true });
   assert.equal(J.shrnuti(h('x'.repeat(400)), undefined).jdeZadat, false);
-  assert.deepEqual(J.shrnuti(h('krátké'), ''), { text: 'krátké', claude: false, ceka: true, jdeZadat: false });
-  assert.deepEqual(J.shrnuti(h('krátké'), 'Nové'), { text: 'Nové', claude: true, ceka: false, jdeZadat: false });
+  assert.equal(J.shrnuti(h('krátké'), undefined).jdeZadat, true);
+  assert.deepEqual(J.shrnuti(h('krátké'), ['Nové', 12]), { text: 'Nové', z: 12, jdeZadat: false });
   assert.equal(J.shrnuti(J.hodnoceni({}), undefined).jdeZadat, false);
 });

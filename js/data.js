@@ -106,7 +106,7 @@ function prijmiHodnoceni(o) {
   hodn.kdy = o.kdy;
   try { localStorage.hodnoceni = JSON.stringify(hodn); } catch { /* plné úložiště, zůstane do zavření */ }
 }
-// Shrnutí na vyžádání: id → text, prázdný text znamená, že se na něj čeká. Chodí vždy celé, jen když se něco změnilo.
+// Shrnutí na vyžádání: id → [text, z kolika komentářů]. Chodí vždy celé, jen když se něco změnilo.
 let shrnuti = { o: '', s: {} };
 try { shrnuti = JSON.parse(localStorage.shrnuti || '') || shrnuti; } catch { /* stáhne se znovu */ }
 export const shrnutiKnihy = (id) => shrnuti.s[id];
@@ -115,7 +115,12 @@ function prijmiShrnuti(o) {
   shrnuti = o;
   try { localStorage.shrnuti = JSON.stringify(o); } catch { /* plné úložiště, zůstane do zavření */ }
 }
-export async function vyzadejShrnuti(id) { prijmiShrnuti((await volej('shrnuti', { id })).shrnuti); ohlas(); }
+const shrnuju = new Set();
+export const shrnujeSe = (id) => shrnuju.has(id);
+export async function vyzadejShrnuti(id) {
+  shrnuju.add(id); ohlas();
+  try { prijmiShrnuti((await volej('shrnuti', { id }, 90000)).shrnuti); } finally { shrnuju.delete(id); ohlas(); }
+}
 const hodnotim = new Set(), hodnoceniZkus = new Set();
 export const zjistujeHodnoceni = (id) => hodnotim.has(id);
 export async function zjistiHodnoceni(id) {

@@ -500,13 +500,31 @@ test('hodnocení: otevřená kniha ho dostane hned, bez odkazu a hlasů se nic n
   const s = sHodnocenim(); assert.equal(s.post('hodnoceni', { id: 'a', od: 0 }).hodnoceni.h[0][1].dk.p, 78);
   const p = sHodnocenim({ dk: '', isbn: '', nazev: 'Neznámá' }); p.ctx.hodnoceni_(); assert.deepEqual(p.ven(), {});
 });
-test('shrnutí na vyžádání: žádost se zapíše jednou, text od Clauda dojde do appky a pak už se neposílá', () => {
-  const s = sHodnocenim(); s.ctx.hodnoceni_(); const sync = (o) => s.post('sync', { od: 0, zmeny: [], shrnuti: o }).shrnuti;
+test('shrnutí na vyžádání: přečte komentáře, shrne je Gemini, uloží a znovu se neptá', () => {
+  const s = sHodnocenim(); s.ctx.hodnoceni_(); const drive = s.w.fetch, volani = [], sync = (o) => s.post('sync', { od: 0, zmeny: [], shrnuti: o }).shrnuti;
+  let stav = { 'gemini-9-flash-lite': 200 }, komentar = '<p class="odtopm new2 comment-text" id="text_1">\n Skvělé tempo, slabší konec. </p>';
+  const model = (n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] });
+  s.ctx.UrlFetchApp.fetch = (u, o) => {
+    if (u.includes('generativelanguage')) {
+      assert.equal(o.headers['x-goog-api-key'], 'tajny'); assert.ok(!u.includes('tajny'));
+      if (u.includes('/models?')) return odp(JSON.stringify({ models: ['gemini-3.5-flash-lite', 'gemini-9-flash-lite', 'gemini-9-flash', 'gemini-9-flash-image', 'gemini-9-pro'].map(model) }));
+      const n = /models\/([^:]+):/.exec(u)[1]; volani.push([n, JSON.parse(o.payload)]);
+      return { ...odp(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'úvaha', thought: true }, { text: '**Čtenáři** chválí\ntempo.' }] } }] })), getResponseCode: () => stav[n] ?? 429 };
+    }
+    if (u.includes('/knihy/x-1')) return odp(komentar || 'nic');
+    if (u.includes('/book/show/')) return odp(komentar && '"__typename":"Review","id":"x","text":"Great \\u003cb\\u003epacing\\u003c/b\\u003e and characters","x":1');
+    return drive(u);
+  };
+  s.ctx.UrlFetchApp.fetchAll = (p) => p.map((x) => s.ctx.UrlFetchApp.fetch(x.url));
+  assert.match(s.post('shrnuti', { id: 'a' }).chyba, /Chybí klíč/); s.vlast.gemini = 'tajny';
   assert.ok(s.post('shrnuti', { id: 'neni' }).chyba);
-  assert.equal(s.post('shrnuti', { id: 'a' }).shrnuti.s.a, ''); s.post('shrnuti', { id: 'a' });
-  const h = s.sheets['Shrnutí'].h; assert.equal(h.length, 2); assert.equal(s.sheets['Shrnutí'].skryty, true);
-  assert.deepEqual(h[1].slice(0, 4), ['a', 'Koruna, Kiera Cassová', 'https://www.databazeknih.cz/prehled-knihy/x-1', `${GR}/book/show/1-x`]);
-  const ceka = sync(''); h[1][5] = 'Čtenáři chválí tempo.';
-  const v = sync(ceka.o); assert.equal(v.s.a, 'Čtenáři chválí tempo.'); assert.equal(sync(v.o), undefined);
-  assert.equal(s.post('sync', { od: 0, zmeny: [] }).shrnuti, undefined);
+  stav = {}; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /limit/); assert.deepEqual(volani.map((x) => x[0]), ['gemini-9-flash-lite', 'gemini-3.5-flash-lite', 'gemini-9-flash']);
+  assert.equal(s.sheets['Shrnutí'], undefined);
+  stav = { 'gemini-3.5-flash-lite': 200 }; const v = s.post('shrnuti', { id: 'a' }).shrnuti; assert.deepEqual(v.s.a, ['Čtenáři chválí tempo.', 2]);
+  const text = volani.at(-1)[1].contents[0].parts[0].text; assert.match(text, /slabší konec/); assert.match(text, /Great pacing and/);
+  const n = volani.length; s.post('shrnuti', { id: 'a' }); assert.equal(volani.length, n);
+  assert.equal(s.sheets['Shrnutí'].skryty, true); assert.equal(s.sheets['Shrnutí'].h.length, 2);
+  assert.deepEqual(sync('').s, v.s); assert.equal(sync(v.o), undefined); assert.equal(s.post('sync', { od: 0, zmeny: [] }).shrnuti, undefined);
+  assert.ok(!JSON.stringify(s.post('sync', { od: 0, zmeny: [], shrnuti: '' })).includes('tajny'));
+  s.sheets['Shrnutí'].h.pop(); komentar = ''; assert.match(s.post('shrnuti', { id: 'a' }).chyba, /nic nenapsali/);
 });
