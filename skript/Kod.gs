@@ -517,6 +517,7 @@ function anglickaObalka_(isbn) {
     c = (11 - c % 11) % 11;
     u.push('https://images-na.ssl-images-amazon.com/images/P/' + d + (c === 10 ? 'X' : c) + '.01.LZZZZZZZ.jpg');
   }
+  if (/^978(0316|0759|1975)|^97988554/.test(isbn)) u.push('https://images.yenpress.com/imgs/' + isbn + '.jpg?w=285&h=422&type=books');
   u.push('https://covers.openlibrary.org/b/isbn/' + isbn + '-L.jpg?default=false');
   for (var j = 0; j < u.length; j++) try { if (obrazek_(UrlFetchApp.fetch(u[j], { muteHttpExceptions: true }))) return u[j]; } catch (e) { /* další zdroj */ }
   return '';
@@ -578,7 +579,8 @@ function rozeberDK_(t, isbn) {
   while ((m = re.exec(t))) { try { var j = JSON.parse(m[1]); if (j['@type'] === 'Book') k = j; } catch (e) { /* jiný blok */ } }
   if (!k || (isbn && k.isbn && isbn_(k.isbn) !== isbn)) return null;
   var s = /book_detail_serie_info">([\s\S]{0,900}?)<h1/.exec(t), nazev = s && /href='\/serie\/[^']*' title='([^']*)'/.exec(s[1]), dil = s && />\s*([\d.,]+)\. díl/.exec(s[1]), rada = s && /href='(\/serie\/[\w-]+)/.exec(s[1]);
-  var popis = /<p class='new2 odtop'>([\s\S]*?)<\/p>/.exec(t), ob = /srcset="([^"?]*\/bmid_[^"?]*\.webp)/.exec(t);
+  var popis = /<p class='new2 odtop'>([\s\S]*?)<\/p>/.exec(t), ob = /srcset="([^"?]*\/bmid_[^"?]*\.webp)/.exec(t)
+    || /srcset="([^"?]*\/img\/books\/\d[^"?]*)[^>]*>\s*<img[^>]*coverOnDetail/.exec(t); // starší knihy mají obálku jen malou nebo v jiném formátu
   return {
     isbnKnihy: isbn_(k.isbn), nazev: cisty_(k.name), autor: [].concat(k.author || []).map(function (a) { return cisty_(a.name); }).join(', ').replace(/ \(p\)/g, ''), isbn: isbn,
     serie: nazev ? cisty_(nazev[1]) : '', dil: dil ? dil[1].replace(',', '.') : '', zanr: zanr_([].concat(k.genre || []).join(' ')),
@@ -614,7 +616,7 @@ function cisty_(s) {
 }
 
 // Obrázky pro telefon. Bere jen známé zdroje obálek, ať skript neslouží ke stahování čehokoli.
-var ZDROJE_OBALEK = /^https:\/\/(www\.databazeknih\.cz\/img\/books\/|images-na\.ssl-images-amazon\.com\/images\/P\/|covers\.openlibrary\.org\/b\/|images\.yenpress\.com\/imgs\/)[\w\/.?=&-]+$/;
+var ZDROJE_OBALEK = /^https:\/\/(www\.databazeknih\.cz\/img\/books\/|images-na\.ssl-images-amazon\.com\/images\/P\/|covers\.openlibrary\.org\/b\/|images\.yenpress\.com\/imgs\/|www\.knihydobrovsky\.cz\/thumbs\/[\w-]+\/mod_eshop\/)[\w\/.?=&-]+$/;
 function obalky_(url) {
   var ok = url.slice(0, 12).map(function (u) { return ZDROJE_OBALEK.test(u) ? u : null; });
   var ptat = ok.filter(Boolean), odp = ptat.length ? UrlFetchApp.fetchAll(ptat.map(function (u) { return { url: u, muteHttpExceptions: true }; })) : [], i = 0;
