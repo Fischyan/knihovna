@@ -402,6 +402,18 @@ test('popis z Databáze knih je bez odkazu celý text, i u starších knih', () 
   assert.equal(s.ctx.rozeberDK_(html).anot, 'Začátek a konec.');
 });
 
+test('obálka se najde i u starší knihy, která ji má jen malou nebo v jiném formátu', () => {
+  const s = sRadou(), B = 'https://www.databazeknih.cz/img/books/', jina = `<source srcset="${B}28_/286248/dvur-trnu.webp?v=1" type="image/webp">\n<img src="x.jpg" class="kniha_img" loading="lazy">`;
+  const ob = (o) => s.ctx.rozeberDK_(stranaDK('a-1', 'První', 1, { bezObalky: true }) + `<source srcset="${B}${o}?v=1" type="image/webp">\n <img src="x.jpg" class="kniha_img coverOnDetail"  />${jina}`).obalka;
+  for (const o of ['37_/37127/rokle-zkazy-37127.webp', '58_/588750/mid_zabijec.webp', '48_/481/bmid_zaslana-posta-481.JPG']) assert.equal(ob(o), B + o);
+  assert.equal(ob('empty_bmid.webp'), '');
+});
+test('anglická obálka: když ji nemá Amazon, zkusí se vydavatel Yen Press', () => {
+  const s = sRadou(); s.ctx.UrlFetchApp.fetch = (u) => (u.includes('yenpress') ? odp('x'.repeat(5000), 'image/webp') : odp(''));
+  const u = s.ctx.anglickaObalka_('9780316077323');
+  assert.match(u, /^https:\/\/images\.yenpress\.com\/imgs\/9780316077323\.jpg/); assert.ok(s.ctx.ZDROJE_OBALEK.test(u));
+});
+
 // ---- Ceny v e-shopech ----
 const M = 'https://www.martinus.cz', kusMar = (nazev, cena, sklad, url, jazyk = '') => `<div class="mj-product"><a class="link--product link-card">${nazev}</a>${jazyk ? `<span class="d-inline badge" title="${jazyk}"></span>` : ''}<li class="list__item"><a href="${url}"><span class="format__price"> ${cena}&nbsp;Kč</span><span class="pointer-help">${sklad}</span></li></div>`;
 function sCenami() {
