@@ -374,6 +374,19 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .hlidane{list-style:none;padding:0;margin:4px 0 12px;max-width:640px}
 .hlidane li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--cara)}
 .hlidane button{color:var(--tlum);text-decoration:underline;min-height:44px}
+
+/* Jak číst sérii */
+.b-neprovereno{--b:#c9b8ff}
+.jakcist p{margin:10px 0 0;max-width:62ch;font-size:15px;line-height:1.5}.jakcist h2+p{margin-top:0}
+.jakcist .zdroj{font-size:13px;color:var(--tlum)}.jakcist p a{padding:4px 0}
+.jakcist .cip{height:auto;min-height:40px;max-width:100%;padding:8px 14px;text-align:left}
+.podserie{padding:26px var(--okraj) 12px}.podserie h2{font-size:28px}
+.podserie small{color:var(--tlum);font-size:13px}.podserie p{margin:4px 0 0;font-size:14px;max-width:62ch}
+.dil small.rada-cteni{display:block;margin-top:3px;color:#e2d9d6}
+.dil.neni button{display:grid;grid-template-columns:26px 46px 1fr;gap:12px;align-items:center;width:100%;text-align:left}
+.obal.prazdny{display:grid;place-items:center;border:1px dashed var(--cara);background:none;color:var(--tlum)}.obal.prazdny svg{width:18px;height:18px}
+.jakcist{scroll-margin-top:60px}.celaserie>.info{padding:10px 0 0}
+@media (min-width:760px){.jakcist{scroll-margin-top:100px}}
 .fotopolice{display:block;max-width:calc(100% - 2*var(--okraj));max-height:34vh;margin:6px auto 14px;border-radius:8px}
 .vyrez{display:block;max-width:calc(100% - 2*var(--okraj));max-height:120px;margin:0 var(--okraj);border-radius:6px}
 .stred{text-align:center}.vyrizeno{opacity:.55}
