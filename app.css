@@ -398,3 +398,4 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .krok+.nalez.volny{padding-top:14px}.nalez .najit{padding:0 var(--okraj)}button.radek{text-align:left;background:none;border:0;cursor:pointer}
 .desky>.dvoj{padding:6px var(--okraj) 16px}
 @media (min-width:760px){.jentel{display:none}}
+.postup .hlaska,.desky>.hlaska[role=alert]{padding-left:var(--okraj);padding-right:var(--okraj)}
