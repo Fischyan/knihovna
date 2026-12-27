@@ -125,3 +125,46 @@ test('shrnutí: vyžádané má přednost, požádat jde jen když chybí nebo j
   assert.deepEqual(J.shrnuti(h('krátké'), ['Nové', 12]), { text: 'Nové', z: 12, jdeZadat: false });
   assert.equal(J.shrnuti(J.hodnoceni({}), undefined).jdeZadat, false);
 });
+// Řádek textu z fotky: střed x a y, výška písma v, délka d.
+const radek = (text, x, y, v, d, dalsi) => ({ text, x, y, v, d, skore: 1, smer: 'nahoru', k: 0, ...dalsi });
+test('hřbety: řádky se rozdělí na knihy zleva doprava, i dvouřádkový název a jméno napříč', () => {
+  const h = J.hrbetyZTextu([
+    radek('JAN VZORNÝ', 100, 400, 15, 80), radek('ŽLUTÝ KŮŇ', 100, 200, 45, 150),
+    radek('Druhá', 150, 100, 14, 60, { smer: 'vodorovne' }), radek('MĚSTO', 140, 200, 22, 100), radek('MOSTŮ', 161, 200, 22, 100), radek('Eva Ukázková', 150, 400, 15, 90),
+    radek('88', 100, 480, 20, 20), radek('sleva 49 Kč', 100, 450, 10, 60, { smer: 'dolu' }), radek('zmatek', 300, 300, 30, 90, { skore: 0.4 }),
+  ]);
+  assert.deepEqual(h.map((x) => x.nazev), ['Žlutý kůň', 'Město mostů']);
+  assert.deepEqual(h[0].kde, [78, 125, 123, 490]); // výřez hřbetu z fotky, aby šlo poznat, o kterou knihu jde
+  assert.match(h[0].text, /^ŽLUTÝ KŮŇ.*JAN VZORNÝ/); assert.ok(!h[0].text.includes('sleva'));
+  assert.match(h[1].text, /^MĚSTO MOSTŮ.*Eva Ukázková/);
+});
+test('hřbety: nakloněná polička nepřisoudí autora sousední knize', () => {
+  // Obě knihy se dole vychylují doprava o desetinu výšky, jméno první leží dole pod názvem druhé.
+  const k = { k: 0.1 }, h = J.hrbetyZTextu([radek('PRVNÍ KNIHA', 100, 100, 26, 150, k), radek('VZORNÝ', 140, 500, 14, 80, k), radek('DRUHÁ KNIHA', 140, 100, 26, 150, k), radek('UKÁZKOVÁ', 180, 500, 14, 80, k)]);
+  assert.deepEqual(h.map((x) => x.text), ['PRVNÍ KNIHA VZORNÝ', 'DRUHÁ KNIHA UKÁZKOVÁ']);
+});
+test('hřbety: název na dvou řádcích těsně u sebe je jedna kniha, reklama na záložce žádná', () => {
+  const h = J.hrbetyZTextu([radek('MĚSTO', 100, 200, 30, 110), radek('MOSTŮ', 123, 200, 28, 100), radek('EVA', 101, 400, 26, 80), radek('UKÁZKOVÁ', 125, 400, 26, 120), radek('JINÁ KNIHA', 170, 200, 30, 150), radek('TŘETÍ', 197, 200, 30, 140), radek('sběratelská záložka', 60, 450, 11, 80, { smer: 'dolu' })]);
+  assert.deepEqual(h.map((x) => x.text), ['MĚSTO MOSTŮ EVA UKÁZKOVÁ', 'JINÁ KNIHA', 'TŘETÍ']);
+});
+test('hřbety: náhradní dotazy vynechají, co hledání plete', () => {
+  assert.deepEqual(J.dalsiDotazy({ casti: ['ŽLUTÝ KŮŇ', 'LOGO', 'JAN VZORNÝ'], text: 'ŽLUTÝ KŮŇ LOGO JAN VZORNÝ' }), ['KŮŇ LOGO JAN VZORNÝ', 'ŽLUTÝ KŮŇ JAN VZORNÝ', 'LOGO JAN VZORNÝ']);
+  assert.deepEqual(J.dalsiDotazy({ casti: ['KŮŇ'], text: 'KŮŇ' }), []);
+});
+test('hřbet a nálezy: jistá jen při shodě názvu i autora, překlepy čtení nevadí', () => {
+  const k = (nazev, autor) => ({ nazev, autor, cesta: `/prehled-knihy/${nazev}-${autor}` }), v = (text, n) => J.vyberNalez({ text }, n);
+  const kun = k('Žlutý kůň', 'Jan Vzorný'), jiny = k('Žlutý kůň', 'Petr Cizí'), kral = k('Žlutý král', 'Jan Vzorný');
+  assert.deepEqual(v('ZLUTY KUN JAN ZORNÝ', [jiny, kral, kun]), { nej: kun, jista: true });
+  assert.deepEqual(v('PIAMENÚČEPEL VZORNÝ', [k('Čepel plamenů', 'Jan Vzorný')]).jista, true); // slité řádky, l jako I
+  assert.deepEqual(v('ŽLUTÝ KŮŇ', [jiny, kun]), { nej: jiny, jista: false }); // na hřbetu není autor
+  assert.deepEqual(v('& KŮŇ JAN VZORNÝ', [k('Čáp & Kůň', 'Jan Vzorný')]).jista, false); // kus názvu chybí
+  assert.equal(v('& KŮŇ JAN VZORNÝ', [k('Čáp & Kůň', 'Jan Vzorný')]).nej.nazev, 'Čáp & Kůň');
+  assert.equal(v('& KŮŇ JAN VZORNÝ', [k('Kůň', 'Petr Cizí'), k('Čáp & Kůň', 'Jan Vzorný')]).nej.nazev, 'Čáp & Kůň'); // autor rozhodne
+  assert.equal(v('ZAN VZORNÝ', [k('Modrá sova', 'Jan Vzorný')]).nej, null); // samotný autor knihu neurčí
+  assert.deepEqual(v('ŽLUTÝ KŮŇ', [k('Něco jiného', 'Někdo')]), { nej: null, jista: false });
+  assert.equal(v('ŽLUTÝ KŮŇ A JEHO STÍN JAN VZORNÝ', [k('Žlutý kůň', 'Jan Vzorný'), k('Žlutý kůň a jeho stín', 'Jan Vzorný')]).nej.nazev, 'Žlutý kůň a jeho stín');
+  const m = ['1', '5'].map((n) => k(`Manga ${n}`, 'Kentaró Vzor'));
+  assert.deepEqual(v('MANGA 5 KENTARO VZOR', m), { nej: m[1], jista: true });
+  assert.equal(v('MANGA 7 KENTARO VZOR', m).jista, false);
+  assert.deepEqual(v('KŮŇ', []), { nej: null, jista: false });
+});

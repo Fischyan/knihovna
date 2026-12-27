@@ -209,6 +209,77 @@ const cislaSedi = (a, b) => (a.match(/\d+/g) || []).join() === (b.match(/\d+/g) 
 // „Tuckerová“ a „Tucker“ mají dát stejný kmen.
 export const kmeny = (autor) => bezDiakritiky(autor).split(' ').filter((w) => w.length > 2).map((w) => w.replace(/ova$/, '').slice(0, 6));
 
+// ---- Knihy z fotky hřbetů ----
+// Řádky z js/cteni.js: { text, skore, smer, x, y (střed), v: výška písma, d: délka, k: náklon }. Vrátí hřbety zleva doprava.
+export function hrbetyZTextu(radky) {
+  const r = radky.filter((x) => x.skore >= 0.6 && (/\p{L}.*\p{L}/u.test(x.text) || /^\d{1,2}$/.test(x.text)));
+  if (!r.length) return [];
+  // Knihy se na fotce naklánějí a to pozvolna podle místa. Náklon se odhadne z dlouhých řádků a všechno se srovná do jedné výšky.
+  const s = { n: 0, x: 0, k: 0, xx: 0, xk: 0 }, stred = r.reduce((a, x) => a + x.y, 0) / r.length;
+  for (const { x, k, d, smer } of r) if (smer !== 'vodorovne') { const w = d * d; s.n += w; s.x += w * x; s.k += w * k; s.xx += w * x * x; s.xk += w * x * k; }
+  const jm = s.n * s.xx - s.x * s.x, b = jm > 1e-6 * s.n * s.n ? (s.n * s.xk - s.x * s.k) / jm : 0, a = s.n ? (s.k - b * s.x) / s.n : 0;
+  const v = r.map((x) => { const c = x.x + (a + b * x.x) * (stred - x.y), pul = (x.smer === 'vodorovne' ? x.d : x.v) * 0.45; return { ...x, od: c - pul, po: c + pul, sire: 2 * pul }; });
+  // Nejširší řádky určí hřbety, užší se přidají k tomu, který nejvíc překrývají. Reklama na záložce tak dvě knihy nespojí.
+  const hrbety = [];
+  for (const x of v.sort((m, n) => n.sire - m.sire)) {
+    const [h, kolik] = hrbety.map((y) => [y, Math.min(x.po, y.po) - Math.max(x.od, y.od)]).sort((m, n) => n[1] - m[1])[0] || [];
+    if (h && kolik >= 0.3 * x.sire) { h.radky.push(x); h.od = Math.min(h.od, x.od); h.po = Math.max(h.po, x.po); } else hrbety.push({ od: x.od, po: x.po, radky: [x] });
+  }
+  // Dva řádky jednoho názvu jsou blíž, než je vysoké písmo. Tak blízko dvě různé knihy být nemůžou.
+  const tesne = (m, n) => m.smer === n.smer && m.smer !== 'vodorovne' && Math.min(m.v, n.v) > 0.7 * Math.max(m.v, n.v) && Math.abs(m.od + m.po - n.od - n.po) / 2 < 0.8 * Math.max(m.v, n.v) && Math.abs(m.y - n.y) < 0.25 * Math.max(m.d, n.d);
+  const nejvetsi = (h) => h.radky.reduce((m, n) => (n.v > m.v ? n : m));
+  hrbety.sort((m, n) => m.od + m.po - n.od - n.po);
+  for (let i = hrbety.length - 1; i > 0; i--) if (tesne(nejvetsi(hrbety[i]), nejvetsi(hrbety[i - 1]))) hrbety[i - 1].radky.push(...hrbety.splice(i, 1)[0].radky);
+  const nahoru = r.filter((x) => x.smer === 'nahoru').length >= r.filter((x) => x.smer === 'dolu').length ? 'nahoru' : 'dolu', velikosti = hrbety.map((h) => nejvetsi(h).v).sort((m, n) => m - n), bezna = velikosti[velikosti.length >> 1];
+  return hrbety.flatMap(({ radky: vse }) => {
+    const pismena = vse.filter((x) => /\p{L}{3}/u.test(x.text)), hlavni = pismena.filter((x) => x.smer !== 'vodorovne').sort((m, n) => n.v - m.v)[0] || pismena.sort((m, n) => n.v - m.v)[0];
+    if (!hlavni || (hlavni.v < 0.5 * bezna && hlavni.smer !== nahoru && hlavni.smer !== 'vodorovne')) return []; // drobný text proti směru ostatních je záložka
+    // Název bývá největší a může být na dvou řádcích vedle sebe.
+    const vedle = (x) => x.smer === hlavni.smer && x.v > 0.7 * hlavni.v && Math.abs(x.y - hlavni.y) < 0.25 * Math.max(x.d, hlavni.d);
+    const nazev = pismena.filter((x) => x === hlavni || vedle(x)).sort((m, n) => (hlavni.smer === 'dolu' ? n.x - m.x : hlavni.smer === 'nahoru' ? m.x - n.x : m.y - n.y));
+    const dalsi = vse.filter((x) => !nazev.includes(x) && (x.smer === hlavni.smer || x.smer === 'vodorovne' || hlavni.smer === 'vodorovne') && x.v > 0.2 * hlavni.v).sort((m, n) => n.v - m.v || m.x - n.x).slice(0, 6);
+    const spoj = (m) => m.map((x) => x.text).join(' '), n = spoj(nazev);
+    return [{ nazev: n === n.toUpperCase() ? n[0] + n.slice(1).toLowerCase() : n, text: spoj([...nazev, ...dalsi]), casti: [n, ...dalsi.map((x) => x.text)], kde: vyrez([...nazev, ...dalsi]) }];
+  });
+}
+const vyrez = (m) => {
+  const sx = (x) => (x.smer === 'vodorovne' ? x.d : x.v + Math.abs(x.k) * x.d) / 2, sy = (x) => (x.smer === 'vodorovne' ? x.v : x.d) / 2;
+  return [Math.min(...m.map((x) => x.x - sx(x))), Math.min(...m.map((x) => x.y - sy(x))), Math.max(...m.map((x) => x.x + sx(x))), Math.max(...m.map((x) => x.y + sy(x)))].map(Math.round);
+};
+// Když celý hřbet nestačí: bez prvního slova (bývá useknuté okrajem fotky), bez druhého největšího textu (logo) a bez názvu.
+export const dalsiDotazy = ({ text, casti }) => [...new Set([text.split(' ').slice(1).join(' '), ...(casti.length > 2 ? [[casti[0], ...casti.slice(2)].join(' ')] : []), casti.slice(1).join(' ')])].filter((q) => q.length > 3 && q !== text);
+
+// Kolik překlepů je potřeba, aby se slovo našlo kdekoli v textu.
+function preklepy(slovo, text) {
+  let m = new Array(text.length + 1).fill(0);
+  for (let i = 1; i <= slovo.length; i++) {
+    const n = [i];
+    for (let j = 1; j <= text.length; j++) n[j] = Math.min(m[j - 1] + (slovo[i - 1] === text[j - 1] ? 0 : 1), m[j] + 1, n[j - 1] + 1);
+    m = n;
+  }
+  return Math.min(...m);
+}
+const cteniTextu = (h) => {
+  const text = bezDiakritiky(h.text), slova = new Set(text.split(' ')), cely = text.replace(/ /g, '');
+  return { slova, cely, je: (w) => (w.length < 4 ? slova.has(w) : preklepy(w, cely) <= Math.floor(w.length / 4)) };
+};
+export function maAutora(h, x) {
+  const { je } = cteniTextu(h), prijm = bezDiakritiky(prijmeni(String(x.autor || '').split(',')[0]));
+  return prijm.length > 2 && (je(prijm) || (prijm.length > 6 && je(prijm.replace(/ova$/, ''))));
+}
+// Která z nalezených knih je ta z hřbetu. Jistá je, jen když na něm je celý název i autor, jinak se appka zeptá.
+export function vyberNalez(h, nalezene) {
+  const { slova, cely, je } = cteniTextu(h);
+  const v = nalezene.map((x) => {
+    const n = bezDiakritiky(x.nazev).split(' ').filter(Boolean), delka = n.join('').length;
+    const podil = delka ? Math.max(n.filter(je).join('').length / delka, delka > 5 ? 1 - preklepy(n.join(''), cely) / delka : 0) : 0;
+    const autor = maAutora(h, x), cisla = n.filter((w) => /^\d+$/.test(w)).every((w) => slova.has(w));
+    return { x, autor, podil, delka, s: !cisla ? 0 : podil >= 0.85 ? (autor ? 3 : 1) : autor && podil > 0.35 ? 2 : 0 };
+  }).filter((y) => y.s).sort((m, n) => n.s - m.s || (m.s === 2 ? n.podil - m.podil : n.delka - m.delka));
+  const [nej, druhy2] = v;
+  return { nej: nej?.x || null, jista: nej?.s === 3 && !(druhy2?.s === 3 && druhy2.delka === nej.delka) };
+}
+
 // ---- Ceny v e-shopech ----
 // Poštovné = nejlevnější doručení na výdejní místo při platbě předem, ověřeno na stránkách obchodů 26. 12. 2026.
 // Knihy Dobrovský cenu dopravy bez košíku neukazují, tam je to odhad.

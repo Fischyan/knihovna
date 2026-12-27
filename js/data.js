@@ -270,7 +270,16 @@ async function zastupAutomatiku() {
 // Po přidání knihy ze série se hned dohledají ostatní díly. Když to nevyjde, udělá to do hodiny automatika.
 let ohlasDily = () => {};
 export const priDilech = (f) => { ohlasDily = f; };
+// Při procházení knih z jedné fotky se počká na konec, jinak by se další díl mohl zapsat dvakrát.
+let drzim = false;
+const odlozeneDily = new Set();
+export function drzDily(ano) {
+  if (drzim === ano) return;
+  drzim = ano;
+  if (!ano && odlozeneDily.size) { const ids = [...odlozeneDily]; odlozeneDily.clear(); doplnDily(ids); }
+}
 async function doplnDily(ids) {
+  if (drzim) { ids.forEach((id) => odlozeneDily.add(id)); return; }
   const id = ids.filter((x) => { const f = knihy.get(x)?.f; return f && !f.smazano && !f.auto && f.serie && /^https:\/\/www\.databazeknih\.cz\//.test(f.dk || ''); });
   if (!id.length) return;
   try {
