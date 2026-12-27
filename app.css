@@ -367,3 +367,7 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .meta{align-items:center}
 .ctenari>.info,.ctenari>.tlac{margin-top:12px}
 .pribeh h2 small{font-weight:400;color:var(--tlum)}.pribeh>.info{padding:0}.pribeh .anot{margin-top:14px;white-space:pre-line}
+.hlidac{margin-top:10px}.hlidac.je{color:var(--zelen)}
+.hlidane{list-style:none;padding:0;margin:4px 0 12px;max-width:640px}
+.hlidane li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--cara)}
+.hlidane button{color:var(--tlum);text-decoration:underline;min-height:44px}

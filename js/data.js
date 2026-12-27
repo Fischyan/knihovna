@@ -144,7 +144,16 @@ export async function zapniOznameni() {
   await (await caches.open(OZNAMENI)).put('nastaveni', new Response(JSON.stringify({ url: spojeni.url, klic: spojeni.klic, videno })));
   localStorage.oznameni = '1';
 }
+// Které knihy má sw.js hlásit. Zvlášť od nastavení, aby se s ním při kontrole slev nepřepsaly navzájem.
+let hlidanePosledni;
+export async function ulozHlidane(ids) {
+  const s = JSON.stringify(ids);
+  if (s === hlidanePosledni || !maOznameni()) return;
+  hlidanePosledni = s;
+  await (await caches.open(OZNAMENI)).put('hlidane', new Response(s));
+}
 export async function vypniOznameni() {
+  hlidanePosledni = undefined;
   localStorage.removeItem('oznameni');
   await caches.delete(OZNAMENI);
   await (await navigator.serviceWorker.ready).periodicSync.unregister('slevy').catch(() => {});
