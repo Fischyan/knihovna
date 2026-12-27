@@ -599,3 +599,83 @@ test('ceny: cizojazyčná kniha se pozná podle ISBN a AbeBooks má v ceně poš
   assert.ok(!s.w.dotazu.some((u) => /seria|authors|sitemap|wolf\/1[14]/.test(u)));
   assert.equal(s.ven().a.filter((x) => x.o === 'abe').length, 1, 'po chybě zůstane minulá cena');
 });
+
+// ---- Anglické série a odbočky z Wikipedie ----
+const dilWiki = (c, isbn, datum, nazev = '') => `{{Graphic novel list
+ | VolumeNumber    = ${c}
+ | OriginalISBN    = 978-4-04-066208-4
+ | LicensedRelDate = ${datum}<ref name="v${c}">{{cite web|title=Hvězdná řada, Vol. ${c}|url=https://example.com/9999999999999}}</ref>
+ | LicensedISBN    = ${isbn}
+ | LicensedTitle   = ${nazev}
+ | ChapterList     = {{Numbered list|start=1
+| {{Nihongo4|"Kapitola | jedna"|始|Hajimari}}
+}}
+}}
+`;
+function wiki() {
+  const w = { kod: 200, dotazy: [], treti: ['978-1-9753-0003-6', 'May 5, 2099'], stranek: null };
+  w.stranky = () => [
+    { index: 2, title: 'List of Star Saga volumes', revisions: [{ slots: { main: { '*': `{{Short description|none}}\n'''Star Saga''' is a light novel series.\n== Light novels ==\n=== Volumes ===\n{{Graphic novel list/header\n | Language = Japanese\n}}\n${dilWiki(1, '978-1-9753-0001-2', 'July 19, 2016')}${dilWiki(2, '978-1-9753-0002-9', 'March 2017')}${dilWiki(3, ...w.treti)}${dilWiki(4, '', '—')}{{Graphic novel list/footer}}\n=== ''Ex'' ===\n${dilWiki('Ex', '978-1-9753-0101-9', 'November 21, 2017', 'The Dream')}${dilWiki('Ex2', '978-1-9753-0102-6', 'June 1, 2099')}== Manga ==\n${dilWiki('1 (1)', '978-1-9753-0201-6', 'June 1, 2018')}${dilWiki('2 (1)', '978-1-9753-0201-6', 'June 1, 2018')}` } } }] },
+    { index: 1, title: 'Moon Saga', revisions: [{ slots: { main: { '*': `'''Moon Saga''' is a side story to ''[[Star Saga]]''.\n== Volumes ==\n${dilWiki(1, '978-1-9753-0301-3', 'June 1, 2019')}` } } }] },
+    { index: 3, title: 'Cizí Saga', revisions: [{ slots: { main: { '*': `'''Cizí Saga''' is often compared to Star Saga.\n== Volumes ==\n${dilWiki(1, '978-1-9753-0401-0', 'June 1, 2019')}` } } }] },
+  ];
+  w.fetch = (u) => {
+    if (!u.startsWith('https://en.wikipedia.org/')) return odp('');
+    w.dotazy.push(decodeURIComponent(u.split('gsrsearch=')[1] || 'přímo'));
+    if (w.preplneno) return odp('{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}');
+    return { ...odp(JSON.stringify({ query: { pages: Object.fromEntries(w.stranky().map((s, i) => [i, s])) } })), getResponseCode: () => w.kod };
+  };
+  const s = spustSkript({ Katalog: [HL, ['Jiný Autor', 'Samostatná', '-', '', 'Román', 'Kniha', 'Koupeno', '', 'TBR', '', 'TBR']] }, { fetch: w.fetch }), klic = s.klic();
+  const post = (o) => s.post({ klic, ...o }), f = (o, t = Date.now() - 1e6) => Object.fromEntries(Object.entries(o).map(([p, h]) => [p, [h, t]]));
+  const sync = (zmeny = [], dal = {}) => post({ akce: 'sync', od: 0, zmeny, ...dal });
+  sync([{ id: 'k1', f: f({ nazev: 'Star Saga 1', autor: 'Jan Hvězda', serie: 'Star Saga', dil: '1', zanr: 'Fantasy', vlast: 'Koupeno', kStav: 'Nebudu', yStav: 'TBR', isbn: '9781975300012' }) }]);
+  const za = (hodin) => {
+    const p = JSON.parse(s.vlast.prace); for (const k in p) for (const q of ['pokus', 'ok']) if (p[k][q]) p[k][q] -= hodin * 36e5; s.vlast.prace = JSON.stringify(p);
+    s.sheets['Odbočky']?.h.slice(1).forEach((r) => { r[1] = String(+r[1] - hodin * 36e5); const z = JSON.parse(r[2]); z.h -= hodin * 36e5; r[2] = JSON.stringify(z); });
+    s.ctx.naPozadi();
+  };
+  return { ...s, w, post, sync, f, za, vse: () => sync().knihy.filter((z) => !z.f.smazano).map((z) => ({ id: z.id, ...z.f })) };
+}
+const dilyS = (s, serie) => s.vse().filter((b) => b.serie === serie).sort((a, b) => a.dil - b.dil);
+
+test('anglická série: nové díly se zařadí samy podle ISBN, neohlášené a odbočky ne', () => {
+  const s = wiki(); s.ctx.naPozadi();
+  assert.deepEqual(dilyS(s, 'Star Saga').map((b) => [b.nazev, b.vlast, b.vyjde || '', b.kStav, b.isbn]), [
+    ['Star Saga 1', 'Koupeno', '', 'Nebudu', '9781975300012'], ['Star Saga 2', 'Koupit', '', 'Nebudu', '9781975300029'], ['Star Saga 3', 'Čeká na vydání', '2099-05-05', 'Nebudu', '9781975300036']]);
+  assert.equal(s.vse().length, 4); assert.ok(dilyS(s, 'Star Saga')[1].auto);
+  const o = s.sync([], { odbocky: '' }).odbocky;
+  assert.deepEqual(o.s['star saga'].map((r) => [r[0], r[1], r[4]]), [['Star Saga: Moon Saga', 1, 0], ['Star Saga: Ex', 2, 0], ['Star Saga (manga)', 1, 1]]);
+  assert.equal(s.sync([], { odbocky: o.o }).odbocky, undefined); assert.equal(s.sync().odbocky, undefined);
+});
+test('anglická série: vyřazený díl se nevrátí, posunuté datum se převezme a ruční oprava zůstane', () => {
+  const s = wiki(); s.ctx.naPozadi();
+  s.sync([{ id: 'e9781975300029', f: s.f({ smazano: true }, Date.now() + 5) }]);
+  const dotazu = s.w.dotazy.length; s.za(5); assert.equal(s.w.dotazy.length, dotazu, 'Wikipedie se neptá pořád dokola');
+  s.w.treti[1] = 'August 9, 2099'; s.za(80);
+  assert.equal(s.w.dotazy.at(-1), 'přímo', 'známé stránky se čtou bez hledání'); s.za(800); assert.notEqual(s.w.dotazy.at(-1), 'přímo');
+  assert.deepEqual(dilyS(s, 'Star Saga').map((b) => [b.dil, b.vyjde || '']), [['1', ''], ['3', '2099-08-09']]);
+  s.sync([{ id: 'e9781975300036', f: s.f({ vyjde: '2099-12-24' }, Date.now() + 5) }]); s.za(80);
+  assert.equal(dilyS(s, 'Star Saga')[1].vyjde, '2099-12-24');
+});
+test('anglická série: výpadek ani přestavba Wikipedie nesmaže, co se našlo dřív', () => {
+  const s = wiki(); s.ctx.naPozadi();
+  s.w.kod = 429; s.za(80); assert.ok(JSON.parse(s.vlast.prace).anglicke.chyba);
+  s.w.kod = 200; s.w.preplneno = true; s.za(80); assert.ok(JSON.parse(s.vlast.prace).anglicke.chyba, 'plné hledání není prázdný výsledek');
+  s.w.preplneno = false; s.w.stranky = () => []; s.za(80);
+  assert.equal(JSON.parse(s.vlast.prace).anglicke.chyba, undefined);
+  assert.equal(s.sync([], { odbocky: '' }).odbocky.s['star saga'].length, 3);
+});
+test('odbočka se doplní až na vyžádání, dál se hlídá sama a jmenuje se pořád stejně', () => {
+  const s = wiki(); s.ctx.naPozadi();
+  const o = s.post({ akce: 'odbocka', serie: 'star saga', rada: 'Star Saga: Ex' });
+  assert.equal(o.nove.length, 2);
+  assert.deepEqual(dilyS(s, 'Star Saga: Ex').map((b) => [b.nazev, b.vlast, b.zanr]), [['Star Saga: Ex 1: The Dream', 'Koupit', 'Fantasy'], ['Star Saga: Ex 2', 'Čeká na vydání', 'Fantasy']]);
+  assert.equal(s.post({ akce: 'odbocka', serie: 'star saga', rada: 'Star Saga: Ex' }).nove.length, 0);
+  assert.ok(s.post({ akce: 'odbocka', serie: 'star saga', rada: 'Nic takového' }).chyba);
+  s.za(80);
+  const x = s.sync([], { odbocky: '' }).odbocky.s;
+  assert.equal(x['star saga'].find((r) => r[0] === 'Star Saga: Ex')[6], 'star saga ex');
+  assert.deepEqual(x['star saga ex'].map((r) => r[0]).sort(), ['Star Saga', 'Star Saga (manga)', 'Star Saga: Moon Saga']);
+  for (const b of dilyS(s, 'Star Saga: Ex')) s.sync([{ id: b.id, f: s.f({ smazano: true }, Date.now() + 5) }]);
+  assert.equal(dilyS(s, 'Star Saga: Ex').length, 0);
+});

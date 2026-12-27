@@ -7,7 +7,7 @@ V tomhle repozitáři je jen prázdná appka. **Žádné knihy, ceny ani stavy �
 - `index.html`, `app.css`, `js/`: appka bez sestavování, nasazuje ji GitHub Pages z větve `gh-pages` (`git push origin main main:gh-pages`)
 - `js/poradi.js`: rady, jak číst série se složitějším pořadím, vždy se zdrojem (obecné, neříkají nic o tom, co majitel má)
 - `sw.js`: ukládá appku do zařízení; při každé změně souborů zvedni `VERZE`
-- `skript/Kod.gs`: Apps Script k tabulce (úložiště, zálohy k obnovení, dohledání podle ISBN, ceny v e-shopech, hodnocení čtenářů, podklady k textům na vyžádání (shrnutí komentářů a celý příběh píše do skrytého listu Claude, až si o ně člověk řekne, pokyny v `skript/zadani-textu.md`) a automatika na pozadí: časový spouštěč volá každou hodinu `naPozadi`)
+- `skript/Kod.gs`: Apps Script k tabulce (úložiště, zálohy k obnovení, dohledání podle ISBN, ceny v e-shopech, hodnocení čtenářů, podklady k textům na vyžádání (shrnutí komentářů a celý příběh píše do skrytého listu Claude, až si o ně člověk řekne, pokyny v `skript/zadani-textu.md`) automatika na pozadí a nové díly anglických sérií i jejich odbočky z tabulek na anglické Wikipedii (naše řada se pozná podle ISBN, odbočky se jen ukážou a doplní na klepnutí): časový spouštěč volá každou hodinu `naPozadi`)
 - `vendor/`: čtečka kódů [zbar-wasm](https://github.com/undecaf/zbar-wasm) (LGPL 2.1), použije se tam, kde ji nemá prohlížeč
 - Zahraniční knihy hledá appka sama v Open Library (`najdiCizi` v `js/app.js`), bere vydání, které sedí na hledaný text, ne původní název díla.
 - `js/fotky.js`: dohledání knih z fotek po dávkách a jejich průběžné ukládání (IndexedDB `knihovna-fotky`), po zavření appky se naváže.

@@ -129,6 +129,28 @@ export async function vyzadej(co, id) { // co = shrnuti komentářů, nebo dej
   shrnuju.add(k); ohlas();
   try { prijmiShrnuti((await volej(co, { id }, 120000)).shrnuti); } finally { shrnuju.delete(k); ohlas(); }
 }
+// ---- Další řady k anglickým sériím: klíč série → [[řada, dílů, první a poslední datum, manga, kdy se našla, klíč naší série]] ----
+let odbocky = { o: '', s: {} };
+try { odbocky = JSON.parse(localStorage.odbocky || '') || odbocky; } catch { /* stáhne se znovu */ }
+export const odbockySerie = (klic) => (odbocky.s[klic] || []).map(([nazev, dilu, od, po, manga, kdy, nase]) => ({ nazev, dilu, od, po, manga: !!manga, kdy, nase }));
+export const serieSOdbockami = () => Object.keys(odbocky.s);
+function prijmiOdbocky(o) {
+  if (!o?.s) return;
+  odbocky = o;
+  try { localStorage.odbocky = JSON.stringify(o); } catch { /* plné úložiště, zůstane do zavření */ }
+}
+const doplnuji = new Set();
+export const doplnujeOdbocku = (klic, nazev) => doplnuji.has(`${klic}:${nazev}`);
+export async function doplnOdbocku(serie, nazev) { // vrátí nově zapsané knihy
+  const k = `${serie}:${nazev}`;
+  if (doplnuji.has(k)) return [];
+  doplnuji.add(k); ohlas();
+  try {
+    const { nove } = await volej('odbocka', { serie, rada: nazev }, 120000);
+    await srovnej(); await srovnej(); // první mohlo běžet už před zápisem
+    return nove.map(kniha).filter(Boolean);
+  } finally { doplnuji.delete(k); ohlas(); }
+}
 const hodnotim = new Set(), hodnoceniZkus = new Set();
 export const zjistujeHodnoceni = (id) => hodnotim.has(id);
 export async function zjistiHodnoceni(id) {
@@ -169,7 +191,7 @@ export async function vypniOznameni() {
 export const spojeni = {
   get url() { return localStorage.url || ''; },
   get klic() { return localStorage.klic || ''; },
-  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; localStorage.removeItem('shrnuti'); shrnuti = { o: '', s: {}, d: {} }; },
+  nastav(url, klic) { localStorage.url = url; localStorage.klic = klic; localStorage.rev = '0'; localStorage.removeItem('ceny'); ceny.kdy = 0; ceny.c = {}; localStorage.removeItem('hodnoceni'); hodn.kdy = 0; hodn.h = {}; localStorage.removeItem('shrnuti'); shrnuti = { o: '', s: {}, d: {} }; localStorage.removeItem('odbocky'); odbocky = { o: '', s: {} }; },
   get je() { return !!(this.url && this.klic); },
 };
 
@@ -199,7 +221,7 @@ async function srovnejTed() {
   stav.sync = 'běží'; ohlas();
   try {
     const poslane = [...fronta].map(([id, f]) => ({ id, f: { ...f } }));
-    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy, shrnuti: shrnuti.o });
+    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy, shrnuti: shrnuti.o, odbocky: odbocky.o });
     const dotcene = [];
     for (const { id, f } of poslane) {
       const cekajici = fronta.get(id);
@@ -225,6 +247,7 @@ async function srovnejTed() {
     prijmiCeny(o.ceny);
     prijmiHodnoceni(o.hodnoceni);
     prijmiShrnuti(o.shrnuti);
+    prijmiOdbocky(o.odbocky);
     stav.katalog = o.katalog || '';
     if (o.automatika) { stav.automatika = o.automatika; localStorage.automatika = JSON.stringify(o.automatika); }
     doplnDily(poslane.filter(({ f }) => f.pridano || f.serie || f.dk).map(({ id }) => id));
