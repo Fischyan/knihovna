@@ -275,7 +275,8 @@ export function spojFotky(fotky) {
   for (const f of fotky) {
     const drive = v.length;
     for (const h of f) {
-      const i = v.findIndex((x, j) => j < drive && stejne(x, h));
+      // Stejný text víckrát na jedné fotce je řada dílů bez přečteného čísla. Radši zůstane kniha navíc, než aby se některá ztratila.
+      const rada = (x, m) => m.some((y) => y !== x && stejne(x, y)), i = rada(h, f) ? -1 : v.findIndex((x, j) => j < drive && stejne(x, h) && !rada(x, fotky.find((m) => m.includes(x)) || []));
       if (i < 0) v.push(h); else if (holy(h).length > holy(v[i]).length) v[i] = h;
     }
   }
@@ -296,12 +297,14 @@ export function vyberNalez(h, nalezene) {
     const n = bezDiakritiky(x.nazev).split(' ').filter((w) => w && w !== 'volume' && w !== 'vol'), delka = n.join('').length;
     const podil = delka ? Math.max(n.filter(je).join('').length / delka, delka > 5 ? 1 - preklepy(n.join(''), cely) / delka : 0) : 0;
     const autor = maAutora(h, x), cisla = n.filter((w) => /^t?\d+$/.test(w)).every((w) => slova.has(w.replace('t', ''))) && (!n.includes('chapter') || slova.has('chapter'));
-    // Zahraniční vydání má číslo dílu v názvu. Když je na hřbetu a v názvu ne, může jít o jiný díl.
-    const bezDilu = x.dilo && !n.some((w) => /^\d+$/.test(w)) && [...slova].some((w) => /^\d{1,2}$/.test(w));
-    return { x, autor, podil, delka, s: !cisla ? 0 : podil >= 0.85 ? (!autor ? 1 : bezDilu ? 2 : 3) : autor && podil > 0.35 ? 2 : 0 };
-  }).filter((y) => y.s).sort((m, n) => n.s - m.s || (m.s === 2 ? n.podil - m.podil : n.delka - m.delka));
+    // Číslo dílu na hřbetu a v nálezu musí sedět, jinak může jít o jiný díl. Zahraniční vydání ho mívá v názvu, Databáze knih zvlášť.
+    const bezCisla = !n.some((w) => /^\d+$/.test(w)), cislo = [...slova].filter((w) => /^\d{1,2}$/.test(w)), dil = String(x.dil || ''), nese = n.join(' ');
+    const jeRada = () => nalezene.some((y) => y !== x && new RegExp(`^${nese} .*\\b\\d+$`).test(bezDiakritiky(y.nazev)));
+    const bezDilu = bezCisla && (x.dilo ? cislo.length > 0 || jeRada() : cislo.length > 0 && dil && !cislo.includes(dil)), dilSedi = bezCisla && dil && cislo.includes(dil) ? 1 : 0;
+    return { x, autor, podil, delka, dilSedi, s: !cisla ? 0 : podil >= 0.85 ? (!autor ? 1 : bezDilu ? 2 : 3) : autor && podil > 0.35 ? 2 : 0 };
+  }).filter((y) => y.s).sort((m, n) => n.s - m.s || n.dilSedi - m.dilSedi || (m.s === 2 ? n.podil - m.podil : n.delka - m.delka));
   const [nej, druhy2] = v;
-  return { nej: nej?.x || null, jista: nej?.s === 3 && !(druhy2?.s === 3 && druhy2.delka === nej.delka) };
+  return { nej: nej?.x || null, jista: nej?.s === 3 && !(druhy2?.s === 3 && druhy2.delka === nej.delka && druhy2.dilSedi === nej.dilSedi) };
 }
 
 // ---- Zahraniční knihy z Open Library ----

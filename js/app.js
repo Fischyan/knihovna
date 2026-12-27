@@ -2,6 +2,7 @@ import * as J from './jadro.js';
 import * as D from './data.js';
 import * as S from './sken.js';
 import * as P from './poradi.js';
+import * as F from './fotky.js';
 
 const { LIDE, STAVY, VLASTNICTVI, ZANRY, FORMATY } = J;
 const $ = (s, k = document) => k.querySelector(s);
@@ -123,7 +124,7 @@ function ram(cesta, obsah, trida = '') {
 
 // Vybraná varianta čtení série: číslo do seznamu v poradi.js, null = podle čísel dílů. Pamatuje si ji každý profil v tomhle zařízení.
 let volbyCteni = {};
-try { volbyCteni = JSON.parse(localStorage.cteni || '{}'); } catch { /* začne se znovu */ }
+try { const v = JSON.parse(localStorage.cteni || '{}'); if (v && typeof v === 'object') volbyCteni = v; } catch { /* začne se znovu */ }
 const klicCteni = (n) => `${ja()}:${J.klicSerie(n.serie[0])}`;
 function varianta(s) {
   const n = P.navod(s.klic);
@@ -752,15 +753,30 @@ function hledejVenku(q) {
 
 // ---- Knihy z fotky hřbetů: #/police (fotka a seznam), #/police/3 (čtvrtá kniha). Dokud člověk knihu neuloží, nikam se nezapisuje. ----
 // Kniha: { h: co je na hřbetu, id: kniha z knihovny, nej, jista, jine: další nálezy, volba, vyrez: kousek fotky, vysl: '' | 'Uloženo' | 'Nechci' | 'Hotovo' }. Seznam přežije i zavření appky.
-let police = null; // { stav: '' | co se právě dělá, chyba, foto, knihy }
-try { const k = JSON.parse(localStorage.police || 'null'); if (Array.isArray(k)) police = { stav: '', knihy: k }; } catch { /* začne se znovu */ }
+// Seznam: { knihy, cte: { fotky: [hřbety nebo null, když nešla přečíst], celkem, soubory }, bezi, chyba, pozn, postup, fota }
+let police = null;
 const vPolici = () => /^police\/\d/.test(cesta()[0]);
 const krokPolice = () => +cesta()[0].split('/')[1];
-function pamatujPolici() {
-  try { if (police?.knihy.length) localStorage.police = JSON.stringify(police.knihy.map(({ h, id, nej, jista, jine, bezWebu, volba, vyrez, presto, vysl }) => ({ h, id, nej, jista, jine, bezWebu, volba, vyrez, presto, vysl }))); else localStorage.removeItem('police'); } catch { /* plné úložiště, zůstane do zavření */ }
+let ulozitZa = 0;
+function ulozPolici() {
+  clearTimeout(ulozitZa); ulozitZa = 0;
+  if (!police || (!police.knihy.length && !police.cte)) return F.smazVse().catch(() => {});
+  const { knihy, cte, pozn } = police;
+  return F.uloz('stav', { pozn, cte: cte && { fotky: cte.fotky, celkem: cte.celkem, zkousim: cte.zkousim }, knihy: knihy.map(({ h, id, nej, jista, jine, bezWebu, volba, vyrez, presto, vysl, cz, en, dup }) => ({ h, id, nej, jista, jine, bezWebu, volba, vyrez, presto, vysl, cz, en, dup })) })
+    .then(() => localStorage.removeItem('police')).catch(() => { if (police && !police.neulozeno) { police.neulozeno = true; toast('Telefon nemá místo, seznam z fotek vydrží jen do zavření appky'); } });
 }
+function pamatujPolici() { ulozitZa ||= setTimeout(ulozPolici, 400); }
+document.addEventListener('visibilitychange', () => { if (document.hidden && ulozitZa) ulozPolici(); });
 const vybrana = (p) => p.volba || (p.jista ? p.nej : null);
+const nalezeneDoma = new WeakMap(); // u stovek knih by se porovnávání při každém překreslení vleklo
 function vKnihovne(p) {
+  const klic = [D.seznam(), p.id, p.presto, p.volba, p.jista && p.nej, p.udaje], m = nalezeneDoma.get(p);
+  if (m && klic.every((x, i) => x === m.klic[i])) return m.b;
+  const b = hledejDoma(p) || null;
+  nalezeneDoma.set(p, { klic, b });
+  return b;
+}
+function hledejDoma(p) {
   if (p.presto) return null;
   const x = vybrana(p), k = D.seznam();
   if (p.id && D.kniha(p.id)) return D.kniha(p.id);
@@ -769,7 +785,8 @@ function vKnihovne(p) {
   return k.find((b) => (b.isbn && p.udaje?.isbn && J.normIsbn(b.isbn) === J.normIsbn(p.udaje.isbn)) || stejna(b, x)) || J.podobna(k, p.udaje || u);
 }
 // Zbývá projít všechno, o čem člověk ještě nerozhodl a co není doma.
-const zbyva = () => (police?.knihy || []).flatMap((p, i) => { const b = !p.vysl && vKnihovne(p); return p.vysl || (b && !nemam(b)) ? [] : [i]; });
+const hledaSe = (p) => !!police?.bezi && F.ceka(p);
+const zbyva = () => (police?.knihy || []).flatMap((p, i) => { if (p.vysl || p.dup || hledaSe(p)) return []; const b = vKnihovne(p); return b && !nemam(b) ? [] : [i]; });
 const chybaWebu = (x) => (x.name === 'TimeoutError' ? 'Trvá to moc dlouho. Zkus to znovu.' : x.name === 'TypeError' ? 'Teď se to nepovedlo. Zkus to za chvíli.' : x.message);
 
 // Po návratu z foťáku se appka srovná a překreslí dřív, než telefon fotku předá. Pole pro soubor proto nesmí být v překreslované části, jinak se fotka ztratí.
@@ -787,13 +804,38 @@ function vyberFotku(foceni, hotovo, zruseno, vic = false) {
 const rozdelano = (co) => { try { if (co) localStorage.fotka = `${co}:${Date.now()}`; else localStorage.removeItem('fotka'); } catch { /* jen hlášení navíc */ } };
 {
   const [co, kdy] = String(localStorage.fotka || '').split(':');
-  if (co && !police && Date.now() - kdy < 15 * 60000) police = { stav: '', knihy: [], chyba: co === 'foceni' ? 'Telefon appku během focení zavřel a fotka se do ní nedostala. Vyfoť poličku normálně foťákem a pak tady dej Vybrat fotky.' : 'Telefon appku během čtení zavřel, nejspíš mu došla paměť. Zavři ostatní aplikace a zkus fotku znovu.' };
+  if (co === 'foceni' && Date.now() - kdy < 15 * 60000) police = { knihy: [], chyba: 'Telefon appku během focení zavřel a fotka se do ní nedostala. Vyfoť poličku normálně foťákem a pak tady dej Vybrat fotky.' };
   rozdelano('');
 }
+// Rozdělaná práce přežije zavření appky: hledání naváže samo, čtení fotek po klepnutí.
+async function obnovPolici() {
+  let u = await F.nacti('stav').catch(() => null);
+  if (!u) try { const k = JSON.parse(localStorage.police || 'null'); if (Array.isArray(k)) u = { knihy: k }; } catch { /* začne se znovu */ }
+  if (!u || police?.knihy.length || police?.cte) return;
+  police = { knihy: F.prevezmi(u.knihy || []), pozn: u.pozn || '', cte: u.cte || null, chyba: police?.chyba || '' };
+  if (police.cte) {
+    const c = police.cte, n = c.fotky.length;
+    c.soubory = await Promise.all(Array.from({ length: c.celkem }, (_, i) => (i < n ? null : F.nacti(`foto:${i}`).catch(() => null))));
+    // Fotka, u které telefon appku zavřel podruhé, se přeskočí.
+    if (c.zkousim?.i === n && c.zkousim.n > 1) c.fotky.push(null);
+    police.chyba = `Čtení se přerušilo. Hotové jsou fotky ${n} z ${c.celkem} a jejich texty zůstaly uložené.`;
+  }
+  ulozPolici();
+  if (cesta()[0].startsWith('police')) kresliVse();
+  if (!police.cte && police.knihy.some(F.ceka)) { if (!cesta()[0].startsWith('police')) toast('Pokračuju v dohledání knih z fotek'); dohledejPolici(); }
+}
 async function fotkaPolice(soubory) {
-  police = { stav: 'Otevírám fotku…', chyba: '', soubory, fota: [], knihy: [] };
-  posledniVolba = null; navrh = null; pamatujPolici(); kresliVse();
-  await prectiPolici(police);
+  rozdelano('');
+  // Dokud v seznamu něco zbývá, nové fotky se k němu přidají.
+  const drive = zbyva().length || police?.bezi ? police.knihy : [];
+  if (police) police.zruseno = true;
+  const p = police = { knihy: drive, chyba: '', pozn: '', fota: [], cte: { fotky: [], celkem: soubory.length, soubory } };
+  posledniVolba = null; navrh = null;
+  if (vPolici()) location.replace('#/police');
+  await ulozPolici();
+  // Fotky se schovají v telefonu, dokud nejsou přečtené, aby šlo po zavření navázat.
+  if (soubory.length > 1) (async () => { for (const [i, f] of soubory.entries()) { if (police !== p) return; if (i > (p.cte?.fotky.length ?? Infinity)) await F.uloz(`foto:${i}`, f); } })().catch(() => {});
+  await prectiPolici(p);
 }
 async function otevriFotku(soubor) {
   try {
@@ -803,17 +845,39 @@ async function otevriFotku(soubor) {
     return c;
   } catch { throw new Error('Tuhle fotku nejde otevřít. Zkus jinou.'); }
 }
-function zmenseninka(platno) {
-  const c = document.createElement('canvas'), m = Math.min(1, 900 / Math.max(platno.width, platno.height));
+function zmenseninka(platno, bodu) {
+  const c = document.createElement('canvas'), m = Math.min(1, bodu / Math.max(platno.width, platno.height));
   c.width = Math.round(platno.width * m); c.height = Math.round(platno.height * m); c.getContext('2d').drawImage(platno, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.7);
+}
+// ---- Postup: co se dělá, kolik je hotovo, kolik zbývá, a jestli se to hýbe ----
+let displej = null, tik = 0;
+const nezhasinej = async () => { try { if (!displej || displej.released) displej = await navigator.wakeLock?.request('screen'); } catch { /* zhasnutý displej práci jen zpomalí */ } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tik) nezhasinej(); });
+function postup(p, x) {
+  const ted = Date.now(), m = p.postup;
+  if (!m || (x.text && x.faze !== m.faze)) p.postup = { od: ted, zacatek: x.hotovo || 0, ...x };
+  else Object.assign(m, x);
+  p.postup.kdy = ted;
+  kresliPostup(p);
+}
+const kresliPostup = (p) => { const el = $('#police-stav'); if (el && police === p) el.innerHTML = strPostup(p); };
+function strPostup({ postup: m }) {
+  if (!m) return '<p class="hlaska">Připravuju…</p>';
+  const ted = Date.now(), udelano = m.hotovo - m.zacatek, ms = ((m.kdy - m.od) / udelano) * (m.celkem - m.hotovo), ticho = Math.round((ted - m.kdy) / 1000);
+  const zbyvaCas = m.celkem > 1 && udelano >= 1 && ms > 0 && m.kdy - m.od > 8000 ? (ms < 60000 ? 'zbývá necelá minuta' : `zbývá asi ${Math.ceil(ms / 60000)} min`) : '';
+  return `<p class="hlaska">${e(m.text)}</p>${m.celkem ? `<progress max="${m.celkem}" value="${m.hotovo}"></progress>` : ''}
+    <p class="info">${e([m.krok, zbyvaCas].filter(Boolean).join(', ') || 'Pracuju na tom')}${m.pozn ? `. ${e(m.pozn)}` : ''}${ticho >= 20 ? `. Čekám na odpověď už ${ticho} s, když nepřijde, sám to zkusím znovu.` : ''}</p>`;
+}
+function pracuje(p, ano) {
+  p.bezi = ano; clearInterval(tik); tik = 0;
+  if (ano) { nezhasinej(); tik = setInterval(() => kresliPostup(p), 5000); } else { displej?.release?.().catch(() => {}); displej = null; p.postup = null; }
 }
 // Text z fotky přečte js/cteni.js na pozadí. Po každé fotce se zavře, aby telefonu nebrala paměť.
 const TICHO = 120000; // jak dlouho se nemusí nic ozvat, než se čtení vzdá
 async function prectiText(platno, hlas) {
   const w = new Worker('js/cteni.js', { type: 'module' }), obraz = await createImageBitmap(platno);
-  let hlidac, zamek;
-  try { zamek = await navigator.wakeLock?.request('screen'); } catch { /* zhasnutý displej čtení jen zpomalí */ }
+  let hlidac;
   try {
     return await new Promise((ok, ne) => {
       const ozvalSe = () => { clearTimeout(hlidac); hlidac = setTimeout(() => ne(new Error('Čtení se zaseklo. Zavři ostatní aplikace a zkus to znovu.')), TICHO); };
@@ -822,81 +886,81 @@ async function prectiText(platno, hlas) {
       w.onmessage = ({ data }) => { ozvalSe(); if (data.radky) ok(data.radky); else if (data.chyba) ne(new Error(data.chyba)); else hlas(data); };
       w.postMessage(obraz, [obraz]);
     });
-  } finally { clearTimeout(hlidac); w.terminate(); zamek?.release().catch(() => {}); }
-}
-async function najdiVic(dotazy) {
-  if (!navigator.onLine || !dotazy.length) return [];
-  try { return (await D.volej('najdi', { dotazy }, 120000)).nalezene; } catch (x) { if (x.message !== 'Neznámý požadavek.') return []; }
-  // Starší skript hledá jen po jednom.
-  const v = dotazy.map(() => null), rada = [...dotazy.entries()];
-  await Promise.all([1, 2, 3, 4].map(async () => { for (let z; (z = rada.shift());) try { v[z[0]] = (await D.volej('hledej', { q: z[1] })).knihy.slice(0, 8); } catch { /* zůstane jako výpadek */ } }));
-  return v;
+  } finally { clearTimeout(hlidac); w.terminate(); }
 }
 async function prectiPolici(p) {
-  rozdelano('cteni');
-  const ukaz = () => { if (police === p && cesta()[0].startsWith('police')) kresliVse(); };
-  const stav = (s) => { p.stav = s; const el = $('#police-stav'); if (el && police === p) el.textContent = s; };
-  p.chyba = ''; p.pozn = ''; p.fota = []; stav('Připravuju čtečku…'); ukaz();
+  const c = p.cte, plati = () => police === p && !p.zruseno;
+  p.chyba = ''; pracuje(p, true);
+  const ukaz = () => { if (plati() && cesta()[0] === 'police') kresliVse(); };
+  let vypadky = 0;
   try {
     // Fotky se čtou po jedné, v paměti telefonu je vždycky jen jedna.
-    const kolik = p.soubory.length, precteno = [], spatne = [];
-    let chyba;
-    for (const [i, soubor] of p.soubory.entries()) {
-      const kde = kolik > 1 ? `Fotka ${i + 1} z ${kolik}. ` : '';
-      rozdelano('cteni');
+    while (c.fotky.length < c.celkem) {
+      const i = c.fotky.length, text = c.celkem > 1 ? `Čtu fotku ${i + 1} z ${c.celkem}` : 'Čtu fotku', hlas = (krok, dil = 0) => postup(p, { faze: 'cteni', text, krok, hotovo: i + dil, celkem: c.celkem });
+      c.zkousim = { i, n: c.zkousim?.i === i ? c.zkousim.n + 1 : 1 };
+      hlas('Otevírám fotku'); ukaz(); await ulozPolici();
+      let h = null;
       try {
-        const platno = await otevriFotku(soubor);
-        p.fota.push(zmenseninka(platno)); stav(`${kde}Připravuju čtečku…`); ukaz();
-        const h = J.hrbetyZTextu(await prectiText(platno, (o) => stav(kde + (o.stahuju !== undefined ? `Stahuju čtečku textu, jen poprvé: ${o.stahuju} %` : o.ctu !== undefined ? `Čtu hřbety: ${o.ctu} %` : o.krok))));
-        localStorage.cteni = '1';
-        for (const x of h) x.vyrez = vyrezHrbetu(platno, x.kde);
-        platno.width = platno.height = 0; // hned uvolní paměť
-        precteno.push(h);
-        if (!h.length) spatne.push(i + 1);
-      } catch (x) { chyba = x; spatne.push(i + 1); }
-      if (police !== p) return;
+        if (!c.soubory?.[i]) throw new Error('Fotka v telefonu nezůstala.');
+        const platno = await otevriFotku(c.soubory[i]);
+        try {
+          (p.fota ||= []).push(zmenseninka(platno, c.celkem > 1 ? 300 : 900)); ukaz();
+          h = J.hrbetyZTextu(await prectiText(platno, (o) => { if (plati()) hlas(o.stahuju !== undefined ? `Stahuju čtečku textu, jen poprvé: ${o.stahuju} %` : o.ctu !== undefined ? `Přečteno ${o.ctu} %` : o.krok, (o.ctu || 0) / 100); }));
+          localStorage.ctecka = '1'; vypadky = 0;
+          for (const x of h) x.vyrez = vyrezHrbetu(platno, x.kde);
+        } catch (x) { if (plati() && (c.celkem === 1 || ++vypadky > 1)) throw x; } finally { platno.width = platno.height = 0; } // hned uvolní paměť
+      } catch (x) { if (c.celkem === 1 || vypadky > 1) throw x; }
+      if (!plati()) return;
+      c.fotky.push(h); if (c.soubory) c.soubory[i] = null;
+      F.smaz(`foto:${i}`).catch(() => {});
     }
-    const hrbety = J.spojFotky(precteno);
-    if (!hrbety.length) throw chyba || new Error('Na fotce jsem nepřečetl žádný hřbet. Zkus to blíž a za lepšího světla.');
-    if (spatne.length) p.pozn = `Nepřečetl jsem nic z fotky ${spatne.join(', ')}. ${chyba ? chybaWebu(chyba) : 'Zkus ji vyfotit blíž a za lepšího světla.'}`;
-    stav(`Přečteno: ${knih(hrbety.length)}. Dohledávám je…`);
-    // Co je v knihovně, se pozná hned i bez internetu.
-    const nase = D.seznam().map((b) => ({ id: b.id, autor: b.autor, nazev: b.dil && J.bezDiakritiky(b.nazev) === J.bezDiakritiky(b.serie) ? `${b.nazev} ${b.dil}` : b.nazev }));
-    const knihy = hrbety.map((h) => { const n = J.vyberNalez(h, nase); return { h, id: n.jista ? n.nej.id : '', nej: null, jista: false, jine: [], vysl: '' }; });
-    const hledane = knihy.filter((k) => !k.id), prvni = await najdiVic(hledane.map((k) => k.h.text));
-    hledane.forEach((k, i) => { k.bezWebu = !prvni[i]; Object.assign(k, { jine: prvni[i] || [] }, J.vyberNalez(k.h, prvni[i] || [])); });
-    const znovu = hledane.filter((k) => !k.jista && !k.bezWebu).map((k) => [k, J.dalsiDotazy(k.h)]), druhe = await najdiVic(znovu.flatMap((z) => z[1]));
-    for (const [k, d] of znovu) {
-      const vse = [...k.jine, ...druhe.splice(0, d.length).flatMap((x) => x || [])].filter((x, i, m) => m.findIndex((y) => y.cesta === x.cesta) === i), v = J.vyberNalez(k.h, vse);
-      const od = vse.filter((x) => x !== v.nej && J.maAutora(k.h, x)); // napřed nejlepší, pak od stejného autora
-      Object.assign(k, v, { jine: [...(v.nej ? [v.nej] : []), ...od, ...vse.filter((x) => x !== v.nej && !od.includes(x))].slice(0, 6) });
-    }
-    // Co česky nesedí, může být zahraniční kniha. Český nález se nahradí, jen když je na hřbetu přesně ona.
-    const cizi = hledane.filter((k) => !k.jista);
-    if (cizi.length && navigator.onLine) stav(`Hledám v zahraničí: ${knih(cizi.length)}…`);
-    if (navigator.onLine) await Promise.all([1, 2, 3].map(async () => {
-      for (let k; (k = cizi.shift());) {
-        let nasel = [];
-        for (const q of J.ciziDotazy(k.h)) {
-          try { nasel = J.bezKopii([...nasel, ...await najdiCizi(q, 8)]); } catch { break; }
-          if (J.vyberNalez(k.h, nasel).jista) break;
-        }
-        const v = J.vyberNalez(k.h, nasel), od = nasel.filter((x) => x !== v.nej && J.maAutora(k.h, x));
-        // Bez jistoty se nabídne jen kniha, u které nesedí nanejvýš číslo dílu.
-        const jenDil = v.nej && !k.nej && J.vyberNalez({ text: k.h.text.replace(/\b\d+\b/g, '') }, [v.nej]).jista;
-        if (v.jista || jenDil) Object.assign(k, v, { jine: [v.nej, ...od.slice(0, 3), ...k.jine].slice(0, 8) });
-        else k.jine = [...k.jine.slice(0, 5), ...od.slice(0, 3)];
-      }
-    }));
-    const bylo = new Set();
-    p.knihy = knihy.filter((k) => { const c = k.id || (k.jista && (k.nej.cesta || k.nej.dilo)); if (c && bylo.has(c)) return false; bylo.add(c); return true; });
-    for (const k of p.knihy) { if (!k.id && !k.jista) k.vyrez = k.h.vyrez; delete k.h.vyrez; }
-    p.soubory = null;
-  } catch (x) { p.chyba = chybaWebu(x); }
-  p.stav = ''; rozdelano('');
-  if (police === p) pamatujPolici();
-  ukaz();
+  } catch (x) {
+    if (plati()) { pracuje(p, false); p.chyba = chybaWebu(x); ukaz(); }
+    return;
+  }
+  zpracujFotky(p);
 }
+// Z přečtených fotek udělá seznam knih a spustí dohledání.
+function zpracujFotky(p) {
+  const zacatek = Date.now(), { fotky, celkem } = p.cte, hrbety = J.spojFotky(fotky.map((h, i) => (h || []).map((x) => ({ ...x, f: `${zacatek}:${i}` })))), spatne = fotky.flatMap((h, i) => (h?.length ? [] : [i + 1]));
+  p.cte = null;
+  if (!hrbety.length && !p.knihy.length) { pracuje(p, false); p.chyba = 'Na fotce jsem nepřečetl žádný hřbet. Zkus to blíž a za lepšího světla.'; pamatujPolici(); if (cesta()[0] === 'police') kresliVse(); return; }
+  p.pozn = spatne.length && celkem > 1 ? `Na ${spatne.length === 1 ? 'fotce' : 'fotkách'} ${spatne.join(', ')} jsem nic nepřečetl. Zkus to vyfotit blíž a za lepšího světla.` : '';
+  // Co je v knihovně, se pozná hned i bez internetu.
+  const nase = D.seznam().map((b) => ({ id: b.id, autor: b.autor, nazev: b.dil && J.bezDiakritiky(b.nazev) === J.bezDiakritiky(b.serie) ? `${b.nazev} ${b.dil}` : b.nazev }));
+  p.knihy = [...p.knihy, ...hrbety.map(({ vyrez, ...h }) => { const n = J.vyberNalez(h, nase); return { h, id: n.jista ? n.nej.id : '', nej: null, jista: false, jine: [], vysl: '', vyrez: n.jista ? '' : vyrez }; })];
+  F.smazVse().catch(() => {}).then(ulozPolici);
+  dohledejPolici();
+}
+async function dohledejPolici() {
+  const p = police, plati = () => police === p && !p.zruseno;
+  if (!p || p.hleda) return;
+  p.hleda = true; p.hlaseni = ''; pracuje(p, true);
+  const ukaz = () => { if (plati() && (cesta()[0] === 'police' || (vPolici() && !navrh && !/INPUT/.test(document.activeElement?.tagName)))) kresliVse(); };
+  let kresleno = 0, r;
+  ukaz();
+  if (!navigator.onLine) r = { chyba: 'Telefon je bez internetu. Jakmile se připojí, budu pokračovat.', bezInternetu: true };
+  else {
+    r = await F.dohledej(p.knihy, {
+      najdi: async (dotazy) => (await D.volej('najdi', { dotazy }, 90000)).nalezene, cizi: (q) => najdiCizi(q, 8), plati,
+      cekej: (ms) => new Promise((ok) => { setTimeout(ok, ms); }),
+      hlas({ ulozit, ...x }) {
+        if (!plati()) return;
+        postup(p, { ...x, ...(x.text ? { faze: x.text, krok: `${x.hotovo} z ${x.celkem}` } : {}) });
+        if (ulozit) { for (const k of p.knihy) if (k.jista) k.vyrez = ''; pamatujPolici(); if (Date.now() - kresleno > 3000) { kresleno = Date.now(); ukaz(); } }
+      },
+    });
+  }
+  p.hleda = false;
+  if (!plati()) return;
+  pracuje(p, false);
+  const n = p.knihy.filter(F.ceka).length;
+  p.hlaseni = r.chyba ? `${r.chyba.replace(/\.?$/, '.')} Nedohledané knihy: ${n}. Co je hotové, zůstalo uložené.` : r.bezOdpovedi ? `U ${knih(r.bezOdpovedi)} Databáze knih neodpověděla.` : r.bezCizich ? `Zahraniční katalog neodpověděl, nedohledané knihy: ${r.bezCizich}.` : '';
+  p.pockej = !!r.bezInternetu || !navigator.onLine;
+  ulozPolici(); ukaz();
+  if (!cesta()[0].startsWith('police')) toast(p.hlaseni ? 'Dohledání knih z fotek se zastavilo' : 'Knihy z fotek jsou dohledané', () => jdi('#/police'), 'Ukázat');
+}
+addEventListener('online', () => { if (police?.pockej && !police.cte) { police.pockej = false; dohledejPolici(); } });
 // Kousek fotky s jedním hřbetem, položený tak, aby se dal číst.
 function vyrezHrbetu(platno, [x0, y0, x1, y1]) {
   const t = platno.width / 1000, o = 8, x = Math.max(0, x0 - o) * t, y = Math.max(0, y0 - o) * t, w = Math.min(platno.width, (x1 + o) * t) - x, h = Math.min(platno.height, (y1 + o) * t) - y;
@@ -909,6 +973,7 @@ function vyrezHrbetu(platno, [x0, y0, x1, y1]) {
 const obalNalezu = (x) => (x.nahled ? `<span class="obal"><img src="${e(x.nahled)}" alt="" loading="lazy"></span>` : obal({ id: '', nazev: x.nazev || '?', autor: x.autor || '' }));
 function radekPolice(p, i) {
   const b = vKnihovne(p), x = b || vybrana(p), ma = b && !nemam(b);
+  if (hledaSe(p)) return `<div class="radek mala vyrizeno">${obalNalezu(p.h)}<div><h3>${e(p.h.nazev)}</h3><small>Ještě ji hledám</small></div></div>`;
   const [text, tr] = p.vysl ? [p.vysl, p.vysl === 'Nechci' ? 'b-nebudu' : 'b-koupeno'] : ma ? ['Máte', 'b-koupeno'] : b ? [b.vlast, barva(b.vlast)] : x ? ['Nová', 'b-tbr'] : ['Vyber', 'b-koupit'];
   return `<a class="radek mala ${p.vysl || ma ? 'vyrizeno' : ''}" href="#/police/${i}">${b ? obal(b) : obalNalezu(x || p.nej || p.h)}<div><h3>${e(x ? x.nazev : p.h.nazev)}</h3>${x ? `<small>${e(x.autor)}</small>` : `<small>${p.nej ? `Možná ${e(p.nej.nazev)}` : 'Nenašel jsem ji, vyber ji ručně'}</small>`}</div><span class="stitek ${tr}">${e(text)}</span></a>`;
 }
@@ -918,21 +983,26 @@ function strPolice(krok) {
   const p = police, vyfot = (trida, hlavni, text, foceni) => `<button class="tlac ${hlavni} ${trida}" data-akce="police-fotka:${foceni ? 1 : ''}">${I.foto}${text}</button>`;
   const nova = (znovu) => `<div class="dvoj">${vyfot('jentel', znovu ? '' : 'cerv', znovu ? 'Vyfotit další' : 'Vyfotit poličku', true)}${vyfot('', '', 'Vybrat fotky')}</div>`;
   const nadpis = '<h1 class="nadpis" style="padding-top:28px">Knihy z fotky</h1>', foto = p?.fota?.length ? `<div class="fotopolice">${p.fota.map((x) => `<img src="${x}" alt="Tvoje fotka poličky">`).join('')}</div>` : '';
-  if (p?.stav) return `<div class="desky">${zavri1}${nadpis}${foto}<p class="hlaska stred" id="police-stav" role="status">${e(p.stav)}</p><div class="toci"></div></div>`;
-  if (p?.chyba) return `<div class="desky">${zavri1}${nadpis}${foto}<div class="prazdno"><p>${e(p.chyba)}</p>${p.soubory ? '<button class="tlac bila" data-akce="police-znovu">Zkusit znovu</button>' : ''}</div>${nova(true)}</div>`;
+  const prace = p?.bezi ? `<div id="police-stav" class="postup" role="status">${strPostup(p)}</div>` : '', rada = '<p class="info">Nech appku otevřenou a displej rozsvícený. Když se přeruší, příště naváže.</p>';
+  if (p?.cte && p.bezi) return `<div class="desky">${zavri1}${nadpis}${prace}${p.cte.celkem > 1 ? rada : ''}<div class="toci"></div>${foto}<div class="dvoj"><button class="tlac" data-akce="police-zrus">Zrušit čtení</button></div></div>`;
+  if (p?.chyba) {
+    const c = p.cte, jde = c && (c.fotky.length >= c.celkem || c.soubory?.[c.fotky.length]), precteno = c?.fotky.some((h) => h?.length);
+    return `<div class="desky">${zavri1}${nadpis}${foto}<div class="prazdno"><p>${e(p.chyba)}</p>${jde ? `<button class="tlac bila" data-akce="police-znovu">${c.fotky.length ? 'Pokračovat ve čtení' : 'Zkusit znovu'}</button>` : ''}${precteno ? '<button class="tlac" data-akce="police-stacit">Dohledat jen přečtené</button>' : ''}${p.knihy.length ? '<button class="tlac" data-akce="police-zrus">Zpět na seznam</button>' : ''}</div>${nova(true)}</div>`;
+  }
   if (!p?.knihy.length) {
     return `<div class="desky">${zavri1}${nadpis}<p class="info">Vyfoť hřbety knih, appka je přečte a dohledá. Pak projdeš jednu po druhé a rozhodneš, co s ní. Nic se neuloží samo.</p>${nova()}
-      <p class="info">Nejlíp to jde s jednou poličkou na fotku, zblízka a bez záložek přes hřbety. Z galerie můžeš vybrat víc fotek najednou. Čte se přímo v tomhle zařízení, fotka nikam neodchází.${localStorage.cteni ? '' : ' Poprvé se stáhne čtečka textu (46 MB), takže radši na Wi-Fi.'}</p></div>`;
+      <p class="info">Nejlíp to jde s jednou poličkou na fotku, zblízka a bez záložek přes hřbety. Z galerie můžeš vybrat víc fotek najednou. Čte se přímo v tomhle zařízení, fotka nikam neodchází.${localStorage.ctecka ? '' : ' Poprvé se stáhne čtečka textu (46 MB), takže radši na Wi-Fi.'}</p></div>`;
   }
-  const z = zbyva();
-  return `<div class="desky">${zavri1}${nadpis}${foto}<p class="info">${p.fota?.length > 1 ? 'Na fotkách' : 'Na fotce'}: ${knih(p.knihy.length)}. ${z.length ? `K projití: ${z.length}.` : 'Všechno je projité.'}</p>${p.pozn ? `<p class="info">${e(p.pozn)}</p>` : ''}
+  const z = zbyva(), videt = p.knihy.filter((x) => !x.dup), hleda = videt.filter(hledaSe).length;
+  return `<div class="desky">${zavri1}${nadpis}${prace}${p.hlaseni ? `<p class="hlaska" role="alert">${e(p.hlaseni)}</p><div class="dvoj"><button class="tlac bila" data-akce="police-dohledat">Dohledat znovu</button></div>` : ''}${p.bezi ? '' : foto}<p class="info">${p.fota?.length > 1 ? 'Na fotkách' : 'Na fotce'}: ${knih(videt.length)}. ${z.length ? `K projití: ${z.length}.` : hleda ? '' : 'Všechno je projité.'}${hleda ? ` Ještě hledám: ${hleda}. Nalezené můžeš procházet už teď.` : ''}</p>${p.pozn ? `<p class="info">${e(p.pozn)}</p>` : ''}
     ${z.length ? `<div class="dvoj"><button class="tlac cerv" data-akce="police-dal">Projít knihy (${z.length})</button><button class="tlac" data-akce="police-konec">Zrušit všechny</button></div>` : ''}
-    <div class="radky">${p.knihy.map(radekPolice).join('')}</div>${z.length ? '' : '<div class="dvoj"><button class="tlac bila" data-akce="police-konec">Hotovo</button></div>'}${nova(true)}</div>`;
+    <div class="radky">${p.knihy.map((x, i) => (x.dup ? '' : radekPolice(x, i))).join('')}</div>${z.length || hleda ? '' : '<div class="dvoj"><button class="tlac bila" data-akce="police-konec">Hotovo</button></div>'}${nova(true)}</div>`;
 }
 function strKrokPolice(p, i) {
   const z = zbyva(), poradi = z.indexOf(i), zbytek = z.length - (poradi < 0 ? 0 : 1);
   const hlava = `<div class="krok"><span>${poradi < 0 ? e(p.h.nazev) : zbytek ? `Zbývá ještě ${knih(zbytek)}` : 'Poslední kniha'}</span>${z.length ? '<button class="tlac" data-akce="police-konec">Zrušit všechny</button>' : ''}</div>`;
   const ramec = (v) => `${hlava}<div class="nalez volny">${v}</div>`;
+  if (hledaSe(p)) return ramec(`<p class="hlaska">Tuhle ještě hledám</p><p class="info">Na hřbetu čtu „${e(p.h.nazev)}“.</p><div class="toci"></div>`);
   const b = vKnihovne(p), x = vybrana(p);
   if (b) {
     return ramec(`<p class="hlaska">${nemam(b) ? `V knihovně je jako „${e(b.vlast)}“. Máte ji už doma?` : 'Tuhle už máte'}</p><div class="hlava">${obal(b)}<div><h2>${e(b.nazev)}</h2><p class="meta">${e(b.autor)}${popisDilu(b)}</p><p class="meta">${format(b)}${mujStav(b)}${stitek(b)}</p></div></div>${tlacitka(b, ['TBR', 'Rozečteno', 'Přečteno'])}${poleData(b)}
@@ -1216,16 +1286,25 @@ const AKCE = {
   'police-fotka'(foceni) { rozdelano(foceni ? 'foceni' : ''); vyberFotku(!!foceni, (f) => fotkaPolice([].concat(f)), () => rozdelano(''), !foceni); },
   obalka(id) { vyberFotku(true, async (f) => { try { await D.uprav(id, { foto: await zmensi(f) }); toast('Obálka je uložená'); } catch (x) { toast(x.message || 'Fotka nejde přečíst'); } }); },
   'police-znovu': () => prectiPolici(police),
+  'police-stacit'() { police.chyba = ''; zpracujFotky(police); },
+  'police-dohledat': () => dohledejPolici(),
+  'police-zrus'() {
+    const p = police; p.zruseno = true; pracuje(p, false);
+    police = p.knihy.length ? { knihy: p.knihy } : null;
+    F.smazVse().catch(() => {}).then(ulozPolici); kresliVse();
+    if (police?.knihy.some(F.ceka)) dohledejPolici();
+  },
   'police-dal'() { const [n] = zbyva(); if (n !== undefined) jdi(`#/police/${n}`); },
   'police-seznam': () => (hloubka > 0 ? history.back() : location.replace('#/police')),
   'police-konec'() {
     const p = police, neco = zbyva().length, volba = posledniVolba;
+    p.zruseno = true; if (p.bezi) pracuje(p, false);
     police = null; navrh = null; posledniVolba = null; pamatujPolici();
     if (vPolici()) location.replace('#/police'); else kresliVse();
-    if (neco) toast('Zbylé knihy jsou zrušené', () => { police = p; posledniVolba = volba; pamatujPolici(); kresliVse(); }); else zavri();
+    if (neco) toast('Zbylé knihy jsou zrušené', () => { police = { knihy: p.knihy, pozn: p.pozn }; posledniVolba = volba; pamatujPolici(); kresliVse(); if (police.knihy.some(F.ceka)) dohledejPolici(); }); else zavri();
   },
   'police-hotovo': () => dalPolice(police.knihy[krokPolice()], 'Hotovo'),
-  'police-presto'() { Object.assign(police.knihy[krokPolice()], { presto: true, id: '', vysl: '' }); pamatujPolici(); kresliVse(); },
+  'police-presto'() { Object.assign(police.knihy[krokPolice()], { presto: true, id: '', vysl: '' }); pamatujPolici(); kresliVse(); if (F.ceka(police.knihy[krokPolice()])) dohledejPolici(); },
   'police-nacti'() { police.knihy[krokPolice()].chyba = ''; kresliVse(); },
   'police-jina'() { const p = police.knihy[krokPolice()]; navrh = null; Object.assign(p, { volba: null, jista: false, udaje: null, chyba: '' }); pamatujPolici(); kresliVse(); },
   'police-volba'(j) { const p = police.knihy[krokPolice()]; Object.assign(p, { volba: p.jine[j], udaje: null, chyba: '' }); pamatujPolici(); kresliVse(); },
@@ -1393,6 +1472,7 @@ D.priDilech((dily) => {
     async () => { for (const b of dily) await D.uprav(b.id, { smazano: true }); }, 'Nechci');
 });
 if (!prevezmiOdkaz()) kresliVse(false);
+obnovPolici();
 D.srovnej();
 addEventListener('online', () => D.srovnej());
 addEventListener('offline', () => { D.stav.sync = 'offline'; kresliVse(); });
@@ -1407,7 +1487,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // Nová verze se načte sama, jen rozdělanou práci nechá být a nabídne tlačítko.
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!bylaStara) return;
-    if (!document.body.classList.contains('zamek') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) location.reload();
+    if (!police?.bezi && !document.body.classList.contains('zamek') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) location.reload();
     else toast('Appka má novou verzi', () => location.reload(), 'Načíst');
   });
 }
