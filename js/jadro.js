@@ -9,6 +9,8 @@ export const druhy = (p) => (p === 'k' ? 'y' : 'k');
 export const STAVY = ['TBR', 'Rozečteno', 'Přečteno', 'Odloženo', 'Nebudu'];
 // „Čeká na vydání“ platí i pro knihu, která zatím nemá ohlášené datum.
 export const VLASTNICTVI = ['Koupit', 'Koupeno', 'Čeká na vydání'];
+// Kniha doplněná s celou sérií, u které ještě nikdo neřekl, jestli je doma. Tlačítko to nemá, zmizí výběrem jiného stavu.
+export const NEPROVERENO = 'Neprověřeno';
 export const nevyslo = (b) => b.vlast === 'Čeká na vydání';
 export const ZANRY = ['Romantasy', 'Fantasy', 'Dark romance', 'Romance', 'Manga', 'Komixy', 'Thriller', 'Sci-fi', 'Horor', 'Román', 'Gamebook', 'Ostatní'];
 export const FORMATY = ['Kniha', 'Audiokniha', 'Ebook'];
@@ -137,12 +139,15 @@ export function prehled(knihy, p) {
 }
 
 // První nepřečtený díl po posledním přečteném. Vrací jen vydané díly, které člověk číst chce.
-export function dalsiDil(s, p) {
+// rady = pořadí čtení, když se liší od čísel dílů. U nezávislých vnitřních sérií je jich víc.
+export function dalsiDil(s, p, rady = [s.dily]) {
   const pole = LIDE[p].stav;
-  let posledni = -1;
-  s.dily.forEach((b, i) => { if (b[pole] === 'Přečteno') posledni = i; });
-  if (posledni < 0) return null;
-  return s.dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && !nevyslo(b)) || null;
+  for (const dily of rady) {
+    const posledni = dily.findLastIndex((b) => b[pole] === 'Přečteno');
+    const dalsi = posledni >= 0 && dily.slice(posledni + 1).find((b) => b[pole] === 'TBR' && !nevyslo(b));
+    if (dalsi) return dalsi;
+  }
+  return null;
 }
 
 // Podrobnější žánry a štítky bez toho, co už říká hlavní žánr.
