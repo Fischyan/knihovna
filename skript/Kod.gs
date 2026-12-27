@@ -79,7 +79,7 @@ function sync_(d) {
       if (!r[0]) return;
       var z = radekKnihy_(ss, r, i + 2, stav); z.id = String(r[0]); z.rev = +r[1];
       stav.knihy[z.id] = z; stav.radek[z.id] = i + 2; stav.rev = Math.max(stav.rev, z.rev);
-      if (r[3]) stav.zaklad[z.id] = JSON.parse(r[3]);
+      if (r[3]) try { stav.zaklad[z.id] = JSON.parse(r[3]); } catch (e) { /* poškozená buňka, spočítá se znovu */ }
     });
     var puvodni = stav.rev;
     prevezmiKatalog_(ss, stav, !radky.length);
@@ -89,7 +89,10 @@ function sync_(d) {
       if (typeof z.id === 'string' && /^[\w-]{1,60}$/.test(z.id)) slucZmeny_(stav, z.id, z.f);
     });
     var chybaKatalogu = '';
-    try { zapisKatalog_(ss, stav); } catch (x) { chybaKatalogu = String(x && x.message || x); }
+    try { zapisKatalog_(ss, stav); } catch (x) {
+      chybaKatalogu = String(x && x.message || x);
+      stav.novyZaklad = {}; // co se do Katalogu nedostalo, by příště vypadalo jako ruční úprava a přepsalo by appku starou hodnotou
+    }
     var ids = Object.keys(stav.zmenene);
     if (ids.length) {
       stav.rev = puvodni + 1;
@@ -100,7 +103,7 @@ function sync_(d) {
         if (stav.radek[id]) s.getRange(stav.radek[id], 1, 1, 3).setValues([r]);
         else { nove.push(r); stav.radek[id] = Math.max(n, 1) + nove.length; }
       });
-      if (nove.length) s.getRange(Math.max(n, 1) + 1, 1, nove.length, 3).setValues(nove);
+      if (nove.length) pripis_(s, Math.max(n, 1) + 1, nove);
       zaloha_(ss, stav);
     }
     ulozZaklad_(s, stav);
@@ -123,6 +126,12 @@ function radekKnihy_(ss, r, cislo, stav) {
   if (!stara) throw new Error('V listu Appka je poškozený řádek ' + cislo + ' a v záloze není.');
   stav.zmenene[String(r[0])] = true;
   return stara;
+}
+// Nový list má 1000 řádků a zápis za poslední z nich Google odmítne, proto se napřed zvětší.
+function pripis_(s, od, radky) {
+  var chybi = od + radky.length - 1 - s.getMaxRows();
+  if (chybi > 0) s.insertRowsAfter(s.getMaxRows(), chybi);
+  s.getRange(od, 1, radky.length, radky[0].length).setValues(radky);
 }
 function listData_(ss) {
   var s = ss.getSheetByName(LIST_DATA);
@@ -669,9 +678,13 @@ function pracuj_(sekund) {
   try {
     PRACE.forEach(function (p) {
       var vse = zaznamy_(), z = vse[p[0]] || {}, ted = Date.now();
+      if (z.bezi) { // minulý běh Google utnul uprostřed, jinak by tu značka nezůstala
+        z.pokusy = (z.pokusy || 0) + 1; z.chybaOd = z.chybaOd || z.bezi; z.chyba = 'Práce se minule nestihla dokončit.'; delete z.bezi;
+        vse[p[0]] = z; ulozZaznamy_(vse);
+      }
       var pauza = z.pokusy ? Math.min(Math.pow(2, z.pokusy - 1), 12) - 0.2 : p[1]; // po chybě za 1, 2, 4, 8 a pak po 12 hodinách
       if (ted - (z.pokus || 0) < pauza * HODINA || dochaziCas_()) return;
-      z.pokus = ted;
+      z.pokus = z.bezi = ted; vse[p[0]] = z; ulozZaznamy_(vse);
       try {
         var n = p[2]();
         nove += n; z.ok = Date.now(); z.pokusy = 0; delete z.chyba; delete z.chybaOd;
@@ -681,26 +694,39 @@ function pracuj_(sekund) {
         z.chyba = String(x && x.message || x).slice(0, 200);
         if (ted - z.chybaOd > 72 * HODINA && ['ceny', 'hodnoceni', 'anglicke'].indexOf(p[0]) < 0) dlouho.push(p[0] + ' (' + z.chyba + ')');
       }
-      vse[p[0]] = z;
-      PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse));
+      delete z.bezi; ulozZaznamy_(vse);
     });
   } finally { hlidejVypadek = false; zamek.releaseLock(); }
   return { nove: nove, dlouho: dlouho };
 }
+function ulozZaznamy_(vse) { PropertiesService.getScriptProperties().setProperty('prace', JSON.stringify(vse)); }
 function zaznamy_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('prace')) || {}; } catch (e) { return {}; } }
 function stavAutomatiky_(ss) {
   var P = PropertiesService.getScriptProperties();
   return { pozadi: +P.getProperty('pozadi') || 0, prace: zaznamy_(), zalohy: JSON.parse(P.getProperty('zalohy') || '[]'), obchody: JSON.parse(P.getProperty('obchody') || '{}') };
 }
 
+// Jedna vlastnost skriptu unese 9 kB, delší záznam se proto dělí na kusy (nazev, nazev.1, …).
+function ctiMapu_(nazev) {
+  var P = PropertiesService.getScriptProperties(), t = P.getProperty(nazev) || '', k;
+  for (var i = 1; t && (k = P.getProperty(nazev + '.' + i)); i++) t += k;
+  try { return JSON.parse(t) || {}; } catch (e) { return {}; }
+}
+function ulozMapu_(nazev, mapa) {
+  var P = PropertiesService.getScriptProperties(), t = JSON.stringify(mapa), i = 0;
+  for (; i === 0 || i * 8000 < t.length; i++) P.setProperty(nazev + (i ? '.' + i : ''), t.slice(i * 8000, (i + 1) * 8000));
+  for (; P.getProperty(nazev + '.' + i) !== null; i++) P.deleteProperty(nazev + '.' + i);
+}
+
 function ctiKnihy_() {
   var s = listData_(SpreadsheetApp.getActiveSpreadsheet());
   return (s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 3).getValues() : []).filter(function (r) { return r[0]; })
-    .map(function (r) { return { id: String(r[0]), f: JSON.parse(r[2]).f }; });
+    .map(function (r) { var z = JSON.parse(r[2]); return { id: String(r[0]), f: z.f, t: z.t }; });
 }
 function zive_() { return ctiKnihy_().filter(function (z) { return !z.f.smazano; }); }
-function ulozZmeny_(zmeny) {
-  var ted = Date.now();
+// precteno = kdy se knihy načetly. Co mezitím změnil člověk, je novější a zůstane.
+function ulozZmeny_(zmeny, precteno) {
+  var ted = precteno || Date.now();
   zmeny.forEach(function (z) { for (var p in z.f) z.f[p] = [z.f[p], ted]; });
   if (zmeny.length) sync_({ od: 1e15, zmeny: zmeny });
   return zmeny.length;
@@ -708,7 +734,7 @@ function ulozZmeny_(zmeny) {
 // Projde položky jednu po druhé. Jedna vadná stránka nic nezdrží, tři výpadky za sebou znamenají, že nejede celý web:
 // co je hotové, se uloží, zbytek počká na další pokus. fn vrací změnu nebo nic, hotovo(položka) ji označí za vyřízenou.
 function poJedne_(polozky, fn, hotovo) {
-  var zmeny = [], vadne = [], chyba = null;
+  var zmeny = [], vadne = [], chyba = null, zacatek = Date.now();
   for (var i = 0; i < polozky.length && !dochaziCas_(); i++) {
     try {
       var stranek = precteno_, z = fn(polozky[i]);
@@ -717,7 +743,7 @@ function poJedne_(polozky, fn, hotovo) {
       if (hotovo) hotovo(polozky[i]);
     } catch (x) { chyba = x; vadne.push(polozky[i]); if (vadne.length === 3) break; }
   }
-  var n = ulozZmeny_(zmeny);
+  var n = ulozZmeny_(zmeny, zacatek);
   if (chyba && vadne.length) throw chyba;
   return n;
 }
@@ -726,7 +752,7 @@ var ZMENA_WEBU = 'Databáze knih změnila stránky, appka z nich teď neumí č�
 // Ohlášeným knihám hlídá datum vydání, když ho nakladatel posune nebo teprve oznámí.
 function terminy_() {
   var ceka = zive_().filter(function (z) { return z.f.vlast === 'Čeká na vydání' && CESKA.test(z.f.dk || ''); }), precteno = 0;
-  var P = PropertiesService.getScriptProperties(), videno = JSON.parse(P.getProperty('terminy') || '{}'), dal = {};
+  var videno = ctiMapu_('terminy'), dal = {};
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd'); // kniha bez data dostane jen budoucí, sama se na Koupit nepřepne
   ceka.forEach(function (z) { if (videno[z.id]) dal[z.id] = videno[z.id]; });
   var n = poJedne_(ceka, function (z) {
@@ -737,14 +763,14 @@ function terminy_() {
     // Datum, které někdo v appce opravil ručně, se přepíše, až když ho web opravdu změní.
     return k.datum !== z.f.vyjde && ((!z.f.vyjde && k.datum > dnes) || (z.f.vyjde && minule && minule !== k.datum)) ? { id: z.id, f: { vyjde: k.datum } } : null;
   });
-  P.setProperty('terminy', JSON.stringify(dal));
+  ulozMapu_('terminy', dal);
   if (ceka.length > 2 && !precteno) throw new Error(ZMENA_WEBU);
   return n;
 }
 
 // Knihám bez české obálky (nebo úplně bez ní) zkusí najít českou, jinak aspoň anglickou.
 function ceskeObalky_() {
-  var P = PropertiesService.getScriptProperties(), kdy = JSON.parse(P.getProperty('obalkyKdy') || '{}'), dal = {}, autori = {};
+  var kdy = ctiMapu_('obalkyKdy'), dal = {}, autori = {};
   var dnes = Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd');
   var ceka = zive_().filter(function (z) { if (maCeskou_(z.f)) return false; dal[z.id] = kdy[z.id] || ''; return true; })
     .sort(function (a, b) { return dal[a.id] < dal[b.id] ? -1 : dal[a.id] > dal[b.id] ? 1 : 0; });
@@ -753,7 +779,7 @@ function ceskeObalky_() {
       var k = ceskaObalka_(z.f, autori), u = k ? k.obalka : z.f.obalka ? '' : anglickaObalka_(z.f.isbn);
       return u ? { id: z.id, f: k ? { obalka: u, dk: k.dk } : { obalka: u } } : null;
     }, function (z) { dal[z.id] = dnes; });
-  } finally { P.setProperty('obalkyKdy', JSON.stringify(dal)); }
+  } finally { ulozMapu_('obalkyKdy', dal); }
 }
 
 function stitky_() {
@@ -943,13 +969,13 @@ function anglickeSerie_(vse) { // holý název série → knihy, jen série bez 
 function anglickeIsbn_(i) { i = isbn13_(i); return i && !/^97880/.test(i) ? i : ''; }
 // Wikipedie snese od sdílených adres Googlu jen pár dotazů, proto dvě série za hodinu a každá jednou za tři dny.
 function anglickeDily_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), vse = ctiKnihy_(), serie = anglickeSerie_(vse), znam = ctiCeny_(ss, LIST_ODBOCKY), n = 0;
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), vse = ctiKnihy_(), serie = anglickeSerie_(vse), znam = ctiCeny_(ss, LIST_ODBOCKY), n = 0, zacatek = Date.now();
   obchodStav = {};
   var ted = Object.keys(serie).filter(function (k) { return !znam[k] || Date.now() - znam[k].kdy > 3 * DEN; })
     .sort(function (a, b) { return (znam[a] ? znam[a].kdy : 0) - (znam[b] ? znam[b].kdy : 0); }).slice(0, 2);
   for (var i = 0; i < ted.length && !dochaziCas_(); i++) {
     var o = ctiOdbocky_(ted[i], serie[ted[i]], vse, znam), nove = {};
-    n += ulozZmeny_(o.zmeny);
+    n += ulozZmeny_(o.zmeny, zacatek);
     nove[ted[i]] = o.zaznam;
     ulozCeny_(nove, LIST_ODBOCKY);
   }
@@ -1202,18 +1228,19 @@ function nactiZalohu_(ss, kdy) {
 // Vrátí knihy do podoby ze zálohy. Knihy přidané později zůstanou. Napřed uloží dnešní stav, takže i obnova jde vrátit.
 var NEVRACET = ['kat', 'dk', 'tagy', 'obalka', 'enObalka', 'auto', 'pridano', 'vyjde']; // co si automatika drží sama
 function obnov_(kdy, jenZkus) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), z = nactiZalohu_(ss, kdy), zmeny = [], zustane = 0;
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), z = nactiZalohu_(ss, kdy), zmeny = [], zustane = 0, nejnovejsi = 0; // telefon může mít hodiny napřed, obnova musí přebít i jeho zápisy
   if (!kdy || !z) throw new Error('Tahle záloha už není.');
   ctiKnihy_().forEach(function (b) {
     if (!z[b.id]) { if (!b.f.smazano) zustane++; return; }
     var stare = z[b.id].f, f = {}, p, je = false;
+    for (p in b.t) nejnovejsi = Math.max(nejnovejsi, b.t[p]);
     for (p in stare) if (NEVRACET.indexOf(p) < 0 || b.f[p] === undefined) if (stare[p] !== b.f[p]) { f[p] = stare[p]; je = true; }
     for (p in b.f) if (stare[p] === undefined && NEVRACET.indexOf(p) < 0 && b.f[p] !== '' && b.f[p] !== false) { f[p] = p === 'smazano' ? false : ''; je = true; }
     delete z[b.id];
     if (je) zmeny.push({ id: b.id, f: f });
   });
   for (var id in z) zmeny.push({ id: id, f: z[id].f }); // z listu Appka úplně zmizela
-  if (!jenZkus && zmeny.length) { ulozZalohu_('před obnovou'); ulozZmeny_(zmeny); }
+  if (!jenZkus && zmeny.length) { ulozZalohu_('před obnovou'); ulozZmeny_(zmeny, Math.max(Date.now(), nejnovejsi + 1)); }
   return { knih: zmeny.length, zustane: zustane };
 }
 
@@ -1566,7 +1593,7 @@ function ulozCeny_(nove, nazev) {
       var r = [id, String(id[0] === '@' ? nove[id].kdy : ted), JSON.stringify(x)];
       if (kde[id]) s.getRange(kde[id], 1, 1, 3).setValues([r]); else pridat.push(r);
     }
-    if (pridat.length) s.getRange(Math.max(n, 1) + 1, 1, pridat.length, 3).setValues(pridat);
+    if (pridat.length) pripis_(s, Math.max(n, 1) + 1, pridat);
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); }
 }
 // Nové nabídky doplní ke starým. Obchod, který teď neodpověděl, si nechá minulou cenu. Do nabídek použitých knih se sleva nepočítá.
@@ -1772,7 +1799,7 @@ function vyzadejText_(co, id) {
       l.hideSheet();
     }
     // Buňka unese 50 000 znaků.
-    if (!je(shrnutiVen_(ss))) l.getRange(Math.max(l.getLastRow(), 1) + 1, 1, 1, 7).setValues([[co, id, z.cely, Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd HH:mm:ss'), String(p.odkud), p.text.slice(0, 45000), '']]);
+    if (!je(shrnutiVen_(ss))) pripis_(l, Math.max(l.getLastRow(), 1) + 1, [[co, id, z.cely, Utilities.formatDate(new Date(), 'Europe/Prague', 'yyyy-MM-dd HH:mm:ss'), String(p.odkud), p.text.slice(0, 45000), '']]);
     return shrnutiVen_(ss);
   } finally { SpreadsheetApp.flush(); zamek.releaseLock(); }
 }

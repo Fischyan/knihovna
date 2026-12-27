@@ -1,7 +1,7 @@
 // Čtení čárového kódu z kamery. Android má čtečku v systému, jinde nastoupí přibalená knihovna ZBar.
 import { jeKnizniKod } from './jadro.js';
 
-let proud = null, bezi = false;
+let proud = null, bezi = 0, poradi = 0; // bezi = pořadí spuštění, které zrovna platí, 0 = kamera je vypnutá
 
 async function ctecka() {
   if ('BarcodeDetector' in window) {
@@ -32,11 +32,11 @@ async function ctecka() {
 
 export async function spust(video, priKodu, priCizim) {
   zastav();
-  bezi = true;
+  const moje = bezi = ++poradi;
   const mujProud = await navigator.mediaDevices.getUserMedia({
     audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
   });
-  if (!bezi) { mujProud.getTracks().forEach((t) => t.stop()); return {}; }
+  if (bezi !== moje) { mujProud.getTracks().forEach((t) => t.stop()); return {}; }
   proud = mujProud;
   video.srcObject = proud;
   await video.play();
@@ -46,11 +46,11 @@ export async function spust(video, priKodu, priCizim) {
   const cti = await ctecka();
   let minuly = '';
   (async function smycka() {
-    while (bezi && proud === mujProud) {
+    while (bezi === moje) {
       if (video.readyState >= 2) {
         try {
           for (const kod of await cti(video)) {
-            if (!bezi) return;
+            if (bezi !== moje) return;
             if (!jeKnizniKod(kod)) { if (/^\d{13}$/.test(kod)) priCizim?.(kod); continue; }
             // Dvě shodná čtení po sobě, ať špatně přečtený kód nezaloží cizí knihu.
             if (kod === minuly) { zastav(); navigator.vibrate?.(60); return priKodu(kod); }
@@ -65,7 +65,7 @@ export async function spust(video, priKodu, priCizim) {
 }
 
 export function zastav() {
-  bezi = false;
+  bezi = 0;
   proud?.getTracks().forEach((t) => t.stop());
   proud = null;
 }

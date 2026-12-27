@@ -679,3 +679,56 @@ test('odbočka se doplní až na vyžádání, dál se hlídá sama a jmenuje se
   for (const b of dilyS(s, 'Star Saga: Ex')) s.sync([{ id: b.id, f: s.f({ smazano: true }, Date.now() + 5) }]);
   assert.equal(dilyS(s, 'Star Saga: Ex').length, 0);
 });
+
+// ---- Audit 28. 12. 2026 ----
+test('knihovna přes tisíc knih se uloží, listy se samy zvětší', () => {
+  const s = start(), t = Date.now(), nove = Array.from({ length: 1100 }, (_, i) => ({ id: `n${i}`, f: { nazev: [`Kniha číslo ${i}`, t], autor: [`Autor ${i}`, t], vlast: ['Koupeno', t] } }));
+  const o = s.sync(0, nove);
+  assert.equal(o.chyba, undefined); assert.equal(o.katalog, ''); assert.equal(o.knihy.length, 1103);
+  assert.equal(s.sheets.Appka.h.length, 1104);
+  s.ctx.ulozCeny_(Object.fromEntries(nove.map((z) => [z.id, { dk: { p: 80, n: 5, u: 'https://x' } }])), 'Hodnocení');
+  assert.equal(s.sheets['Hodnocení'].h.length, 1101);
+});
+test('nepovedený zápis do Katalogu nevrátí změnu z appky zpátky', () => {
+  const s = start(), id = s.sync().knihy.find((k) => k.f.nazev === 'Druhá kniha').id, K = s.sheets.Katalog, puvodni = K.getRange;
+  K.getRange = (...a) => { const o = puvodni(...a); return { ...o, setValues() { throw new Error('Služba Tabulky je zaneprázdněná'); } }; };
+  assert.match(s.sync(0, [{ id, f: { vlast: ['Koupeno', Date.now() + 5] } }]).katalog, /zaneprázdněná/);
+  K.getRange = puvodni;
+  assert.equal(s.sync().knihy.find((k) => k.id === id).f.vlast, 'Koupeno');
+  assert.equal(K.h.find((r) => r[1] === 'Druhá kniha')[6], 'Koupeno');
+});
+test('co člověk změní během běhu automatiky, automatika nepřepíše', () => {
+  const w = sit(); w.dily = [['a-1', 'První', 1]]; w.en = [['en-12', 'Second', 2, { isbn: '978-1-4-0', datum: '2025-01-01' }]];
+  const s = sRadou(w); s.ctx.naPozadi(); assert.equal(s.kn('d12').vlast, 'Čeká na vydání');
+  w.dily.push(['b-2', 'Druhá', 2, { datum: '2024-05-01', isbn: '978-80-1' }]); s.posun(30);
+  const p = s.ctx.UrlFetchApp.fetch; let klepl = false;
+  s.ctx.UrlFetchApp.fetch = (u, o) => {
+    if (!klepl && u.endsWith('/b-2')) { klepl = true; let t = Date.now(); while (Date.now() <= t + 2); t = Date.now(); s.sync([{ id: 'd12', f: { vlast: ['Koupeno', t] } }]); while (Date.now() <= t + 2); }
+    return p(u, o);
+  };
+  s.ctx.naPozadi();
+  assert.ok(klepl); assert.deepEqual([s.kn('d12').nazev, s.kn('d12').vlast], ['Druhá', 'Koupeno']);
+});
+test('stovky knih bez české obálky: záznam o hledání se vejde do vlastností a pokračuje se dalšími', () => {
+  const s = sRadou(), t = Date.now() - 1e6;
+  s.sync(Array.from({ length: 500 }, (_, i) => ({ id: `e97800000${1000 + i}`, f: { nazev: [`English ${i}`, t], vlast: ['Koupeno', t] } })));
+  s.ctx.naPozadi(); assert.equal(s.prace().obalky.chyba, undefined);
+  const kdy = () => Object.values(s.ctx.ctiMapu_('obalkyKdy')).filter(Boolean).length, poprve = kdy();
+  s.posun(30); s.ctx.naPozadi(); assert.ok(poprve >= 30 && kdy() >= poprve + 29, `${poprve} ${kdy()}`);
+});
+test('poškozený poslední sloupec listu Appka nezastaví srovnání', () => {
+  const s = start(); s.sync(); s.sheets.Appka.h[1][3] = 'omylem přepsáno';
+  assert.equal(s.sync().knihy?.length, 3);
+});
+test('obnova ze zálohy vrátí i to, co zapsal telefon s hodinami napřed', () => {
+  const s = sRadou(); s.ctx.ulozZalohu_('denní'); const kdy = s.sync().automatika.zalohy[0][0];
+  s.sync([{ id: 'k1', f: { yStav: ['Odloženo', Date.now() + 6e5] } }]);
+  s.post({ akce: 'obnov', klic: s.klicek, kdy, opravdu: true }); assert.equal(s.kn('k1').yStav, 'TBR');
+});
+test('práce, kterou Google utnul v půlce, se počítá jako chyba a ostatní nezdržuje', () => {
+  const s = sRadou(); s.ctx.naPozadi();
+  const p = s.prace(); p.serie = { ...p.serie, bezi: Date.now() - 6e5, pokus: Date.now() - 6e5 }; s.vlast.prace = JSON.stringify(p);
+  s.posun(0.1); s.ctx.naPozadi();
+  assert.match(s.prace().serie.chyba || '', /nestihla/); assert.equal(s.prace().serie.pokusy, 1);
+  s.posun(2); s.ctx.naPozadi(); assert.equal(s.prace().serie.chyba, undefined); assert.equal(s.prace().serie.bezi, undefined);
+});
