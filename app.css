@@ -205,13 +205,19 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .cip.maly{height:34px;font-size:13px;padding:0 12px}
 .anot{max-width:64ch;color:#ddd3d0;white-space:pre-line}
 .anot.krat{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
-.dil{border-top:1px solid #242021;padding:8px var(--okraj)}
-.dil>a{display:grid;grid-template-columns:26px 46px 1fr;gap:12px;align-items:center;text-decoration:none}
+/* Díl série: číslo, velká obálka, vpravo název a pod ním tlačítka. Odkaz leží přes celý řádek, tlačítka jsou nad ním. */
+.dil{--obal:clamp(80px,24.5vw,104px);display:grid;grid-template-columns:22px var(--obal) minmax(0,1fr);grid-template-rows:1fr auto;gap:8px 12px;border-top:1px solid #242021;padding:12px var(--okraj) 12px 12px}
+.dil>a,.dil.neni button{grid-area:1/1/-1/-1;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;text-decoration:none;text-align:left}
+.dil .cis,.dil .obal{grid-row:1/-1;align-self:center}
+.dil>:only-child>div{grid-row:1/-1;align-self:center}
 .dil[aria-current]{background:var(--deska)}
 .dil .cis{font:400 22px/1 Bebas,sans-serif;color:var(--tlum);text-align:center}
 .dil small,.radek small{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
 .rychle{display:grid;gap:6px;margin-top:8px}.rychle div{display:flex;flex-wrap:wrap;gap:6px}
 .rychle .cip{flex:1 1 auto;justify-content:center;padding:0 5px;height:38px;font-size:clamp(12px,3.3vw,13px)}
+.dil .rychle{grid-area:2/3;margin:0}.dil .rychle div{display:grid;grid-template-columns:1fr 1.25fr 1.1fr}
+.dil .rychle .cip{height:36px;padding:0 2px;font-size:clamp(11.5px,3.1vw,13px)}
+.dil .rychle .cip::before{content:none}
 .udaj{display:flex;align-items:center;gap:12px;margin-top:12px;color:var(--tlum);font-size:14px}
 .udaj input:not([type=checkbox]),.pozn{height:44px;border-radius:6px;border:1px solid var(--cara);background:var(--deska);padding:0 12px;font-size:16px;color:#fff}
 .udaj input:not([type=date],[type=checkbox]){flex:1;min-width:0;max-width:340px}
@@ -318,7 +324,10 @@ body:has(.sken-ob) #toast{bottom:auto;top:calc(env(safe-area-inset-top) + 14px)}
   .pism{scroll-margin-top:120px}
   .abc{position:sticky;top:60px;z-index:10;display:flex;flex-flow:row wrap;background:var(--noc);padding:6px calc(var(--okraj) - 8px)}
   .abc button{width:30px;height:32px;min-height:0;font:700 15px/1 Figtree,sans-serif;color:var(--tlum)}.abc button:hover{color:#fff}
-  .dil{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center}.rychle{margin:0;justify-items:end}.rychle .cip{height:32px;padding:0 12px;flex:none}
+  .dil{--obal:96px;grid-template-columns:30px var(--obal) minmax(0,1fr) auto;grid-template-rows:auto;column-gap:18px;padding-left:var(--okraj)}
+  .dil>a>div,.dil.neni button>div{align-self:center}
+  .rychle{margin:0;justify-items:end}.rychle .cip{height:32px;padding:0 12px;flex:none}
+  .dil .rychle{grid-area:1/4;align-self:center;justify-items:stretch}.dil .rychle div{grid-template-columns:repeat(3,96px)}.dil .rychle .cip{height:36px}
 }
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition:none!important}}
 
@@ -383,8 +392,7 @@ a.tag:hover{background:#4a4244}.tag.hlavni{background:var(--cerv);color:#fff;fon
 .podserie{padding:26px var(--okraj) 12px}.podserie h2{font-size:28px}
 .podserie small{color:var(--tlum);font-size:13px}.podserie p{margin:4px 0 0;font-size:14px;max-width:62ch}
 .dil small.rada-cteni{display:block;margin-top:3px;color:#e2d9d6}
-.dil.neni button{display:grid;grid-template-columns:26px 46px 1fr;gap:12px;align-items:center;width:100%;text-align:left}
-.obal.prazdny{display:grid;place-items:center;border:1px dashed var(--cara);background:none;color:var(--tlum)}.obal.prazdny svg{width:18px;height:18px}
+.obal.prazdny{display:grid;place-items:center;border:1px dashed var(--cara);background:none;color:var(--tlum)}.obal.prazdny svg{width:24px;height:24px}
 .jakcist{scroll-margin-top:60px}.celaserie>.info{padding:10px 0 0}
 @media (min-width:760px){.jakcist{scroll-margin-top:100px}}
 .fotopolice{display:flex;overflow-x:auto;justify-content:safe center;gap:8px;margin:6px var(--okraj) 14px}
