@@ -208,3 +208,12 @@ test('hřbet zachycený na dvou fotkách zůstane jednou, jiný díl a jiná kni
   assert.deepEqual(t(['DUNA'], ['DUNA', 'DUNA SPASITEL FRANK HERBERT']).length, 2);
   assert.deepEqual(t(['SAMA DOMA', 'SAMA DOMA']).length, 2); // na jedné fotce jsou to dva výtisky
 });
+
+test('díly jedné série se neslijí do jedné knihy, i když se číslo dílu nepřečetlo', () => {
+  const h = (text) => ({ text }), x = (nazev, navic) => ({ nazev, autor: 'Tappei Nagatsuki', dilo: `/works/${nazev}`, ...navic });
+  assert.equal(J.spojFotky([[h('RE:ZERO NAGATSUKI'), h('RE:ZERO NAGATSUKI')], [h('RE:ZERO NAGATSUKI'), h('RE:ZERO NAGATSUKI')]]).length, 4);
+  assert.equal(J.vyberNalez(h('RE:ZERO NAGATSUKI'), [x('Re:Zero'), x('Re:Zero, Volume 3')]).jista, false);
+  const dk = (dil) => ({ nazev: 'Berserk', autor: 'Kentaro Miura', dil, cesta: `/b${dil}` });
+  assert.equal(J.vyberNalez(h('BERSERK 3 KENTARO MIURA'), [dk('1')]).jista, false);
+  assert.deepEqual([J.vyberNalez(h('BERSERK 3 KENTARO MIURA'), [dk('1'), dk('3')])].map((v) => [v.nej.dil, v.jista]), [['3', true]]);
+});
