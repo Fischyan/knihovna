@@ -174,7 +174,6 @@ function domu() {
   if (pozor) h += `<a class="pozor" href="#/nastaveni">${I.info}<span>${e(pozor)}</span>${I.vpravo}</a>`;
   const kody = odlozene();
   if (kody.length) h += `<section class="rada"><header><h2>Kódy k dohledání</h2></header><div class="cipy" style="padding:0 var(--okraj)">${kody.map((i) => cip(i, false, `dohledat:${i}`)).join('')}</div></section>`;
-  h += rada('Co z toho máte doma?', sloz(k.filter(neprovereno), rady), `#/hledat?vlast=${encodeURIComponent(J.NEPROVERENO)}`);
   h += rada('Hlídané knihy ve slevě', veSleve().filter(hlida).map((b) => ({ b })), '#/koupit');
   const cte = k.filter((b) => b[p.stav] === 'Rozečteno');
   if (cte.some((b) => b.id !== tip?.[0].id)) h += rada('Rozečtené', cte.map((b) => ({ b })));
