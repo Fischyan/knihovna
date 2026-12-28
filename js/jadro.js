@@ -74,6 +74,8 @@ export function sluc(zaznam, zmeny) {
   }
   return { zaznam: z, zmena };
 }
+// Druhý telefon nebo tabulka můžou mít hodiny o kousek napřed. Nová změna musí být vždycky novější než ta, kterou člověk právě vidí.
+export const casZmeny = (ted, minule = 0) => Math.max(ted, minule + 1);
 export const jakoZmeny = (z) => Object.fromEntries(Object.keys(z.f).map((p) => [p, [z.f[p], z.t[p] ?? 0]]));
 
 export function noveId() {

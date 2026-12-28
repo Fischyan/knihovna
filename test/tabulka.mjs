@@ -6,17 +6,18 @@ import zlib from 'node:zlib';
 export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Kod.gs', import.meta.url), 'utf8'), fetch = () => { throw new Error('bez sítě'); } } = {}) {
   const sheets = {};
   const list = (nazev, h = []) => {
+    let radku = Math.max(1000, h.length); // nový list má v Googlu 1000 řádků a sám se nezvětší
     const s = {
       nazev, h,
       getLastRow: () => { let n = h.length; while (n && !h[n - 1]?.some((x) => x !== '' && x !== undefined)) n--; return n; },
       getLastColumn: () => Math.max(1, ...h.map((r) => r?.length || 0)),
-      getMaxRows: () => Math.max(1000, h.length), hideSheet() { s.skryty = true; return s; }, getFilter: () => null,
-      insertRowsAfter(r, n) { while (h.length < r) h.push([]); h.splice(r, 0, ...Array.from({ length: n }, () => [])); },
-      deleteRow(r) { h.splice(r - 1, 1); },
+      getMaxRows: () => radku, hideSheet() { s.skryty = true; return s; }, getFilter: () => null,
+      insertRowsAfter(r, n) { radku += n; while (h.length < r) h.push([]); h.splice(r, 0, ...Array.from({ length: n }, () => [])); },
+      deleteRow(r) { radku--; h.splice(r - 1, 1); },
       copyTo: () => list(`Kopie ${nazev}`, h.map((x) => [...x])), setName(n) { delete sheets[s.nazev]; s.nazev = n; sheets[n] = s; return s; }, setFrozenRows() {},
       getRange(r, c, nr = 1, nc = 1) {
         if (typeof r === 'string') return { setNumberFormat() {} };
-        if (r < 1 || c < 1 || nr < 1 || nc < 1) throw new Error('rozsah mimo list');
+        if (r < 1 || c < 1 || nr < 1 || nc < 1 || r + nr - 1 > radku) throw new Error('rozsah mimo list');
         const o = {
           getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => h[r - 1 + i]?.[c - 1 + j] ?? '')),
           getDisplayValues: () => o.getValues().map((x) => x.map((z) => (z instanceof Date ? z.toISOString().slice(0, 10).split('-').reverse().join('.') : String(z)))),
@@ -40,7 +41,7 @@ export function spustSkript(listy, { kod = fs.readFileSync(new URL('../skript/Ko
   const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => list(n), getSpreadsheetTimeZone: () => 'Europe/Prague', getNumSheets: () => Object.keys(sheets).length };
   const ctx = vm.createContext({
     console, SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => vlast[k] ?? null, setProperty: (k, v) => { vlast[k] = v; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => vlast[k] ?? null, setProperty: (k, v) => { if (Buffer.byteLength(String(v)) > 9216) throw new Error('Argument too large: value'); vlast[k] = v; }, deleteProperty: (k) => { delete vlast[k]; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }), getUserLock: () => ({ tryLock: () => !vlast.zamceno, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
     UrlFetchApp: { fetch, fetchAll: (p) => p.map((x) => fetch(x.url, x)) },

@@ -292,7 +292,7 @@ let poPanelu = null;
 function otevriPanel(co) {
   if (document.body.dataset.panel) return;
   history.scrollRestoration = 'manual';
-  history.pushState({ panel: 1 }, ''); document.body.dataset.panel = co;
+  history.pushState({ panel: 1, h: misto }, ''); document.body.dataset.panel = co;
 }
 function zavriPanel(pak) { if (!document.body.dataset.panel) return; poPanelu = pak || null; history.back(); }
 addEventListener('popstate', () => {
@@ -311,7 +311,7 @@ function strSerie() {
   return ram('serie', `<h1 class="nadpis">Série</h1><div class="radky">${r.map((s) => {
     const c = s.dily.filter((b) => b[p.stav] === 'Přečteno').length, n = s.dily.length, chybi = s.dily.filter((b) => b.vlast === 'Koupit').length, overit = s.dily.filter(neprovereno).length;
     return `<a class="radek" href="#/rada/${encodeURIComponent(s.klic)}">${obal(s.dily[0])}<div><h3>${e(s.nazev)}</h3><small>${e(s.autor)}</small>
-      <div class="prubeh"><i style="width:${(c / n) * 100}%"></i><u style="width:${(Math.max(0, s.doma - c) / n) * 100}%"></u></div></div><span class="cena">${overit ? `prověřit ${overit}` : chybi ? `chybí ${chybi}` : `${n} z ${n}`}</span></a>`;
+      <div class="prubeh"><i style="width:${(c / n) * 100}%"></i><u style="width:${(Math.max(0, s.doma - c) / n) * 100}%"></u></div></div><span class="cena">${overit ? `prověřit ${overit}` : chybi ? `chybí ${chybi}` : `${s.doma} z ${n}`}</span></a>`;
   }).join('')}</div>`);
 }
 
@@ -751,7 +751,7 @@ async function celaSerie() {
     // Do tabulky musí odejít celá série naráz. Z půlky by automatika usoudila, že zbytek chybí, a dala by ho na Koupit.
     await D.upravVic(nove);
     toast(`${nazev}: přidáno ${knih(nove.length)}`, async () => { for (const [id] of nove) await D.uprav(id, { smazano: true }); });
-    if (cesta()[0] === `najit/${kam}`) location.replace(`#/rada/${encodeURIComponent(J.klicSerie(nazev))}`);
+    if (cesta()[0] === `najit/${kam}`) nahrad(`#/rada/${encodeURIComponent(J.klicSerie(nazev))}`);
   } catch (x) { toast(x.message); }
   doplnuju = null; kresliVse();
 }
@@ -763,7 +763,7 @@ function hledejVenku(q) {
   dotaz = q;
   const h = `#/najit/q/${encodeURIComponent(q)}`;
   if (nalezy.get(`q/${q}`)?.chyba) nalezy.delete(`q/${q}`);
-  if (location.hash === h) kresliVse(); else if (/^#\/najit/.test(location.hash)) location.replace(h); else jdi(h);
+  if (location.hash === h) kresliVse(); else if (/^#\/najit/.test(location.hash)) nahrad(h); else jdi(h);
   return undefined;
 }
 
@@ -847,7 +847,7 @@ async function fotkaPolice(soubory) {
   if (police) police.zruseno = true;
   const p = police = { knihy: drive, chyba: '', pozn: '', fota: [], cte: { fotky: [], celkem: soubory.length, soubory } };
   posledniVolba = null; navrh = null;
-  if (vPolici()) location.replace('#/police');
+  if (vPolici()) nahrad('#/police');
   await ulozPolici();
   // Fotky se schovají v telefonu, dokud nejsou přečtené, aby šlo po zavření navázat.
   if (soubory.length > 1) (async () => { for (const [i, f] of soubory.entries()) { if (police !== p) return; if (i > (p.cte?.fotky.length ?? Infinity)) await F.uloz(`foto:${i}`, f); } })().catch(() => {});
@@ -1064,7 +1064,7 @@ function dalPolice(p, vysl, text, zpet) {
   p.vysl = vysl; navrh = null; pamatujPolici();
   if (text) toast(text, zpet && (async () => { await zpet(); p.vysl = ''; pamatujPolici(); kresliVse(); }));
   const z = zbyva(), n = z.find((x) => x > i) ?? z[0];
-  location.replace(n === undefined ? '#/police' : `#/police/${n}`);
+  nahrad(n === undefined ? '#/police' : `#/police/${n}`);
 }
 
 async function kresliSken() {
@@ -1087,7 +1087,7 @@ async function naKod(isbn) {
   if (sken.prirad) {
     const jina = najdiIsbn(isbn), id = sken.prirad;
     if (jina && jina.id !== id) { sken = { rezim: 'nalez', isbn, kniha: jina.id }; return kresliSken(); }
-    await D.uprav(id, { isbn }); toast('Čárový kód je uložený'); location.replace(`#/kniha/${id}`); return undefined;
+    await D.uprav(id, { isbn }); toast('Čárový kód je uložený'); nahrad(`#/kniha/${id}`); return undefined;
   }
   const mam = najdiIsbn(isbn);
   if (mam) { zapomen(isbn); sken = { rezim: 'nalez', isbn, kniha: mam.id }; return kresliSken(); }
@@ -1135,8 +1135,9 @@ async function zmen(id, pole, text) {
 }
 
 // ---- Směrování ----
-let zaklad = '', formular = null, hloubka = 0;
-const cesta = () => { const [c, q] = decodeURIComponentSafe(location.hash.replace(/^#\/?/, '')).split('?'); return [c || 'domu', new URLSearchParams(q || '')]; };
+let zaklad = '', formular = null;
+// Dělí se dřív, než se rozkóduje. Jinak by štítek „16+“ nebo hledání s otazníkem přišly o znaky.
+const cesta = () => { const [c, q] = location.hash.replace(/^#\/?/, '').split('?'); return [decodeURIComponentSafe(c) || 'domu', new URLSearchParams(q || '')]; };
 function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
 
 const STRANKY = { domu, hledat, serie: strSerie, koupit, prehled, nastaveni };
@@ -1149,7 +1150,7 @@ function kresliVse(zachovej = true) {
   if (!prekryv) zaklad = STRANKY[hlavni] ? hlavni : 'domu';
   if (!prekryv && hlavni === 'hledat' && [...q].length) {
     Object.assign(filtr, PRAZDNY, { vlast: '' }, Object.fromEntries(q));
-    history.replaceState(null, '', '#/hledat');
+    history.replaceState(history.state, '', '#/hledat');
   }
   // Rozepsané hledání se překreslením na pozadí nesmí ztratit.
   const pise = document.activeElement?.id === 'q', odkud = document.activeElement?.getAttribute('href') || '';
@@ -1195,9 +1196,17 @@ let otevrel = '';
 const lista = () => $('.vrch')?.classList.toggle('plny', scrollY > 30 || !['domu', 'prehled'].includes(zaklad));
 addEventListener('scroll', lista, { passive: true });
 list.addEventListener('scroll', () => { list.classList.toggle('dolu', list.scrollTop > 40); const [c] = cesta(); if (c.startsWith('najit') && nalezy.get(c.slice(6))?.knihy.length) posuny[c] = list.scrollTop; }, { passive: true });
-addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; delete document.body.dataset.panel; hloubka++; const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
+addEventListener('hashchange', () => { if (prevezmiOdkaz()) return; delete document.body.dataset.panel; kdeJsem(); const [c] = cesta(), y = scrollY; if (STRANKY[c]) { app.innerHTML = ''; } kresliVse(false); if (STRANKY[c]) scrollTo(0, minulaStr === c ? y : 0); if (STRANKY[c]) minulaStr = c; });
 let minulaStr = '';
-const zavri = () => (hloubka > 0 ? history.back() : location.replace(`#/${zaklad || 'domu'}`));
+// Kolikátá stránka appky v historii to je. Zavřít se vrací zpátky, jen když je v appce kam, jinak by křížek nic neudělal.
+let misto = history.state?.h || 0, nahrazuju = false;
+history.replaceState({ ...history.state, h: misto }, '');
+function kdeJsem() {
+  if (history.state?.h === undefined) { if (!nahrazuju) misto++; history.replaceState({ h: misto }, ''); } else misto = history.state.h;
+  nahrazuju = false;
+}
+function nahrad(h) { nahrazuju = location.hash !== h; location.replace(h); }
+const zavri = () => (misto > 0 ? history.back() : nahrad(`#/${zaklad || 'domu'}`));
 const jdi = (h) => { location.hash = h; };
 
 // ---- Akce ----
@@ -1209,7 +1218,10 @@ const AKCE = {
     if (v === 'Přečteno' && D.kniha(id)[pole] !== v) z[LIDE[kdo].datum] = J.dnes();
     zmen(id, z, v);
   },
-  vlast: (id, v) => zmen(id, { vlast: v, ...(v === 'Koupeno' && nemam(D.kniha(id)) ? { pridano: Date.now() } : {}) }, v),
+  vlast(id, v) {
+    const b = D.kniha(id), prosle = v === 'Čeká na vydání' && b.vyjde && J.naIso(J.dnes()) >= b.vyjde; // s prošlým datem by ji tabulka hned vrátila na Koupit
+    return zmen(id, { vlast: v, ...(v === 'Koupeno' && nemam(b) ? { pridano: Date.now() } : {}), ...(prosle ? { vyjde: '' } : {}) }, v);
+  },
   format(id, v) {
     const f = formaty(D.kniha(id)), n = f.includes(v) ? f.filter((x) => x !== v) : [...f, v];
     if (!n.length) return toast('Aspoň jeden formát musí zůstat');
@@ -1323,12 +1335,12 @@ const AKCE = {
     if (police?.knihy.some(F.ceka)) dohledejPolici();
   },
   'police-dal'() { const [n] = zbyva(); if (n !== undefined) jdi(`#/police/${n}`); },
-  'police-seznam': () => (hloubka > 0 ? history.back() : location.replace('#/police')),
+  'police-seznam': () => (misto > 0 ? history.back() : nahrad('#/police')),
   'police-konec'() {
     const p = police, neco = zbyva().length, volba = posledniVolba;
     p.zruseno = true; if (p.bezi) pracuje(p, false);
     police = null; navrh = null; posledniVolba = null; pamatujPolici();
-    if (vPolici()) location.replace('#/police'); else kresliVse();
+    if (vPolici()) nahrad('#/police'); else kresliVse();
     if (neco) toast('Zbylé knihy jsou zrušené', () => { police = { knihy: p.knihy, pozn: p.pozn }; posledniVolba = volba; pamatujPolici(); kresliVse(); if (police.knihy.some(F.ceka)) dohledejPolici(); }); else zavri();
   },
   'police-hotovo': () => dalPolice(police.knihy[krokPolice()], 'Hotovo'),
@@ -1375,7 +1387,7 @@ const AKCE = {
   dohledat(isbn) { sken = { rezim: 'hledam', isbn }; jdi('#/sken'); naKod(isbn); },
   svetlo() { sviti = !sviti; svetlo?.(sviti); },
   'sken-dal'() { navrh = null; sken = { rezim: 'kamera' }; kresliSken(); },
-  'sken-otevri': () => location.replace(`#/kniha/${sken.kniha}`),
+  'sken-otevri': () => nahrad(`#/kniha/${sken.kniha}`),
   async 'sken-ano'() {
     const b = D.kniha(sken.kniha);
     zapomen(sken.isbn);
@@ -1388,7 +1400,7 @@ const AKCE = {
   'navrh-uprav'() {
     const n = navrh || { u: { isbn: sken.isbn }, vlast: '', stav: 'TBR', formaty: ['Kniha'] }, u = cista(n.u), p = LIDE[ja()];
     formular = { id: '', b: { zanr: 'Romantasy', kStav: 'TBR', yStav: 'TBR', ...u, format: J.spojFormaty(n.formaty), vlast: n.vlast || 'Koupeno', [p.stav]: n.stav, [p.datum]: datumNavrhu(n) }, navic: { ...u, ...(n.vlast === 'Čeká na vydání' && n.vyjde ? { vyjde: n.vyjde } : {}) }, police: n.police };
-    list.innerHTML = ''; if (sken || n.police) location.replace('#/form'); else jdi('#/form');
+    list.innerHTML = ''; if (sken || n.police) nahrad('#/form'); else jdi('#/form');
   },
 };
 function dalSken(text, zpet) { toast(text, zpet); navrh = null; sken = { rezim: 'kamera' }; kresliSken(); }
@@ -1439,6 +1451,8 @@ document.addEventListener('submit', async (ev) => {
     d.format = J.spojFormaty(new FormData(ev.target).getAll('format')) || 'Kniha';
     for (const k in d) d[k] = d[k].trim();
     if (d.isbn && !J.normIsbn(d.isbn)) return toast('V ISBN je překlep');
+    if (ev.target.dataset.uklada) return undefined; // druhé klepnutí by knihu založilo dvakrát
+    ev.target.dataset.uklada = '1';
     const { stav, datum } = LIDE[ja()], byla = (id && D.kniha(id)) || {};
     if (d[datum] === J.naIso(byla[datum])) d[datum] = byla[datum] || '';
     else d[datum] = J.zIso(d[datum]);
@@ -1485,7 +1499,7 @@ function spojZ(text) {
 }
 function prevezmiOdkaz() {
   if (!location.hash.includes('klic=')) return false;
-  spojZ(location.hash); history.replaceState(null, '', '#/domu'); kresliVse(false);
+  spojZ(location.hash); history.replaceState({ h: misto }, '', '#/domu'); kresliVse(false);
   return true;
 }
 let instalace = null;

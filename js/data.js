@@ -1,5 +1,5 @@
 // Data v telefonu (IndexedDB) a srovnání se sdíleným úložištěm.
-import { sluc, noveId, NEPROVERENO } from './jadro.js';
+import { sluc, noveId, casZmeny, NEPROVERENO } from './jadro.js';
 
 const DB = 'knihovna';
 let db;
@@ -59,10 +59,8 @@ export function obalka(id) {
 export const vKolikaFronte = () => fronta.size;
 
 function zapis(id, pole) {
-  const cas = Date.now();
-  const zmeny = {};
-  const puvodni = knihy.get(id)?.f || {};
-  for (const [p, h] of Object.entries(pole)) if ((puvodni[p] ?? '') !== (h ?? '') || (p === 'tagy' && puvodni[p] === undefined)) zmeny[p] = [h ?? '', cas];
+  const zmeny = {}, stary = knihy.get(id), puvodni = stary?.f || {}, ted = Date.now();
+  for (const [p, h] of Object.entries(pole)) if ((puvodni[p] ?? '') !== (h ?? '') || (p === 'tagy' && puvodni[p] === undefined)) zmeny[p] = [h ?? '', casZmeny(ted, stary?.t[p])];
   if (!Object.keys(zmeny).length) return false;
   knihy.set(id, sluc(knihy.get(id) || { id, f: {}, t: {} }, zmeny).zaznam);
   fronta.set(id, { ...(fronta.get(id) || {}), ...zmeny });
@@ -73,9 +71,8 @@ function zapis(id, pole) {
 export async function upravVic(polozky) {
   const ids = polozky.filter(([id, pole]) => zapis(id, pole)).map(([id]) => id);
   if (!ids.length) return;
-  await tx(['knihy', 'fronta'], (k, f) => ids.forEach((id) => { k.put(knihy.get(id)); if (fronta.has(id)) f.put({ id, zmeny: fronta.get(id) }); }));
-  ohlas();
-  srovnejBrzy();
+  // I když telefon nemá místo a uložit nejde, změna se ukáže a odejde do tabulky.
+  try { await tx(['knihy', 'fronta'], (k, f) => ids.forEach((id) => { k.put(knihy.get(id)); if (fronta.has(id)) f.put({ id, zmeny: fronta.get(id) }); })); } finally { ohlas(); srovnejBrzy(); }
 }
 export async function uprav(id, pole) { await upravVic([[id, pole]]); return id; }
 export const pridej = (pole) => uprav(noveId(), { vlast: 'Koupeno', format: 'Kniha', kStav: 'TBR', yStav: 'TBR', pridano: Date.now(), ...pole });
@@ -221,7 +218,7 @@ async function srovnejTed() {
   stav.sync = 'běží'; ohlas();
   try {
     const poslane = [...fronta].map(([id, f]) => ({ id, f: { ...f } }));
-    const o = await volej('sync', { od: +localStorage.rev || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy, shrnuti: shrnuti.o, odbocky: odbocky.o });
+    const o = await volej('sync', { od: (knihy.size && +localStorage.rev) || 0, zmeny: poslane, ceny: ceny.kdy, hodnoceni: hodn.kdy, shrnuti: shrnuti.o, odbocky: odbocky.o });
     const dotcene = [];
     for (const { id, f } of poslane) {
       const cekajici = fronta.get(id);
@@ -325,7 +322,7 @@ const bezStitku = new Set(); // tentokrát se nepovedly, zkusí se po dalším s
 async function doplnStitky() {
   if (stitkuje || !spojeni.je) return;
   stitkuje = true;
-  while (navigator.onLine && !document.hidden) {
+  try { while (navigator.onLine && !document.hidden) {
     const davka = seznam().filter((b) => b.tagy === undefined && !bezStitku.has(b.id) && /^https:\/\/www\.databazeknih\.cz\/prehled-knihy\/[\w-]+$/.test(b.dk || '')).slice(0, 12);
     if (!davka.length) break;
     const hotove = [];
@@ -336,7 +333,6 @@ async function doplnStitky() {
       }
     }));
     if (!hotove.length) break;
-    for (const [id, tagy] of hotove) await uprav(id, { tagy });
-  }
-  stitkuje = false;
+    await upravVic(hotove.map(([id, tagy]) => [id, { tagy }]));
+  } } finally { stitkuje = false; }
 }
