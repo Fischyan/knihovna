@@ -1504,12 +1504,16 @@ function nabidkyCizi_(knihy, a) {
   var ptat = [], texty;
   isbn.forEach(function (i) { ['mar', 'dob'].forEach(function (o) { if (a.ci[i][o]) ptat.push([o, i, a.ci[i][o]]); }); });
   texty = stahni_(ptat.map(function (x) { return x[2]; }));
-  var abe = isbn.map(adresaAbe_), poAbe = function (u) { // na rychlé dotazy odpovídá chybou 429, proto po třech s přestávkou
-    for (var k = 0; k < u.length; k += 3) { if (k) Utilities.sleep(1200); var t = stahni_(u.slice(k, k + 3)); for (var x in t) texty[x] = t[x]; }
+  var abe = isbn.map(adresaAbe_), poAbe = function (u) { // na rychlé dotazy odpovídá chybou 429, proto po dvou s přestávkou
+    for (var k = 0; k < u.length; k += 2) { if (k) Utilities.sleep(2000); var t = stahni_(u.slice(k, k + 2)); for (var x in t) texty[x] = t[x]; }
   };
   poAbe(abe);
-  var znovu = abe.filter(function (u) { return texty[u] === null; });
-  if (znovu.length && znovu.length < 6) { Utilities.sleep(4000); poAbe(znovu); }
+  for (var pokus = 0; pokus < 2; pokus++) {
+    var znovu = abe.filter(function (u) { return texty[u] === null; });
+    if (!znovu.length || obchodStav.abe.marne) break;
+    Utilities.sleep(10000); obchodStav.abe.vypadky = 0; poAbe(znovu);
+    if (znovu.every(function (u) { return texty[u] === null; })) obchodStav.abe.marne = true; // v tomhle spuštění už nečekat
+  }
   isbn.forEach(function (i) { ptat.push(['abe', i, adresaAbe_(i)]); });
   ptat.forEach(function (x) {
     var t = texty[x[2]], o = x[0], i = x[1];
