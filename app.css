@@ -132,6 +132,7 @@ option{background-color:var(--deska);color:var(--text);font-weight:400}
 .radek.mala .nemam{filter:grayscale(.75) brightness(.6)}
 .pism{font-size:28px;padding:16px var(--okraj) 6px;color:var(--cerv);scroll-margin-top:calc(112px + env(safe-area-inset-top))}
 .pism a{text-decoration:none}
+.mriz .pism{grid-column:1/-1;padding:10px 0 0}
 .radek.serie{text-align:left;background:none;border:0;cursor:pointer}
 .radek.serie .obal{box-shadow:3px -2px 0 -1px #4a4244,6px -4px 0 -2px #332d2f}
 .sip{width:10px;height:10px;margin:0 6px;border:solid var(--tlum);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
