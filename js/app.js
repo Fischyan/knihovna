@@ -85,7 +85,7 @@ function sloz(knihy, rady) {
     if (!s || s.dily.length < 2) return [{ b }];
     if (videl.has(k)) return [];
     videl.add(k);
-    return [{ s }];
+    return [{ s, b }];
   });
 }
 const kresli = (polozky) => polozky.map((x) => (x.s ? kartaSerie(x.s) : karta(x.b))).join('');
@@ -226,24 +226,30 @@ function vysledky() {
   const k = vyber(vse.filter((b) => projde(b)));
   // Hledaná kniha se ukáže, i když ji doma nemáte, jen zvlášť.
   const jinde = q && filtr.vlast === 'doma' ? vyber(vse.filter((b) => projde(b, 'vlast') && nemam(b))) : [];
-  const polozky = seznam && !q && filtr.razeni === 'serie' ? slozSerie(k, vse) : k;
-  const vykresli = (x, pismena) => (seznam ? `<div class="radky">${pismena ? skupiny(polozky) : x.map(radekKnihy).join('')}</div>` : `<div class="mriz">${kresli(q ? x.map((b) => ({ b })) : sloz(x, J.serie(x)))}</div>`);
+  const polozky = q ? k : !seznam ? slozObalky(k) : filtr.razeni === 'serie' ? slozSerie(k, vse) : k;
+  const vykresli = (x, pismena) => (seznam ? `<div class="radky">${pismena ? skupiny(polozky) : x.map(radekKnihy).join('')}</div>` : `<div class="mriz">${q ? kresli(x.map((b) => ({ b }))) : pismena ? skupiny(polozky) : kresli(polozky)}</div>`);
   if (!k.length && !jinde.length) {
     return `<div class="prazdno"><p>${q ? `„${e(filtr.q)}“ tu není.` : 'Takovou knihu tu nemáte.'}</p><div class="dvoj" style="justify-content:center">${zmeneno() ? '<button class="tlac" data-akce="zrusit">Zrušit filtry</button>' : ''}<button class="tlac bila" data-akce="najit">${I.lupa}Najít na internetu</button></div></div>`;
   }
   const abc = maAbecedu(k.length);
-  const lista = abc ? `<div class="abc" role="group" aria-label="Skočit na písmeno"><h2>Skočit na písmeno</h2>${[...new Set(polozky.map(podle))].map((p) => `<button data-akce="pismeno:${e(p)}">${e(p)}</button>`).join('')}</div>` : '';
-  return `${lista}<div class="${abc ? 'sabc' : ''}">${k.length ? `<p class="info">${knih(k.length)}</p>${vykresli(k, !q && filtr.razeni !== 'nove')}` : ''}
+  const lista = abc ? `<div class="abc" role="group" aria-label="Skočit na písmeno"><h2>Skočit na písmeno</h2>${[...new Set(polozky.map((x) => podle(x)))].map((p) => `<button data-akce="pismeno:${e(p)}">${e(p)}</button>`).join('')}</div>` : '';
+  return `${lista}<div class="${abc ? 'sabc' : ''}">${k.length ? `<p class="info">${knih(k.length)}</p>${vykresli(k, seznam ? !q && filtr.razeni !== 'nove' : abc)}` : ''}
     ${jinde.length ? `<section class="rada"><header><h2>Tyhle doma nemáte</h2></header>${vykresli(jinde)}</section>` : ''}${q ? `<div class="dvoj" style="padding:18px var(--okraj)"><button class="tlac" data-akce="najit">${I.lupa}Najít „${e(q)}“ na internetu</button></div>` : ''}</div>`;
 }
-const maAbecedu = (n) => localStorage.pohled !== 'obalky' && !filtr.q.trim() && filtr.razeni !== 'nove' && n > 20;
-const podle = (x) => (x.dily ? pismeno(x.nazev) : filtr.razeni === 'autor' ? pismeno(prijmeni(x.autor)) : pismeno(x.nazev));
+const maAbecedu = (n) => !filtr.q.trim() && filtr.razeni !== 'nove' && n > 20;
+// V obálkách je položka { b } nebo { s, b }: série se řadí pod svůj název, při řazení podle autora pod autora první knihy.
+const zastupce = (x) => (!x.b ? x : filtr.razeni === 'autor' ? x.b : x.s || x.b);
+function slozObalky(k) {
+  const x = sloz(k, J.serie(k));
+  return ['serie', 'nazev'].includes(filtr.razeni) ? x.sort((a, b) => cs(zastupce(a).nazev, zastupce(b).nazev)) : x;
+}
+const podle = (y, x = zastupce(y)) => (x.dily ? pismeno(x.nazev) : filtr.razeni === 'autor' ? pismeno(prijmeni(x.autor)) : pismeno(x.nazev));
 function skupiny(polozky) {
   let minule = null;
   return polozky.map((x) => {
     const p = podle(x), nadpis = p === minule ? '' : `<h2 class="pism" id="p-${e(p)}">${e(p)}</h2>`;
     minule = p;
-    return nadpis + (x.dily ? radekSerie(x) : radekKnihy(x));
+    return nadpis + (x.b ? kresli([x]) : x.dily ? radekSerie(x) : radekKnihy(x));
   }).join('');
 }
 // Série je v abecedě jeden řádek. Uvnitř jsou i díly, které doma chybí, ostatní filtry platí i pro ně.
